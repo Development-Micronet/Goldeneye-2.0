@@ -1,5 +1,9 @@
 import { describe, it, expect, vi } from "vitest";
-import { parseGeospatialFile, isGenericLabel } from "./geospatialUtils";
+import {
+  parseGeospatialFile,
+  isGenericLabel,
+  validateImportedAoiLayers,
+} from "./geospatialUtils";
 import JSZip from "jszip";
 import { createShapefileZip } from "./shapefileWriter";
 import { toast } from "react-toastify";
@@ -416,6 +420,100 @@ describe("parseGeospatialFile", () => {
   it("throws clear error for unsupported file type", async () => {
     await expect(parseGeospatialFile("dummy", "test.pdf")).rejects.toThrow(
       /Unsupported file type: \.pdf/i,
+    );
+  });
+
+  it("rejects KML containing only MultiGeometry LineString (like PANVEL_AOI.kml) during AOI import validation", async () => {
+    const kml = `<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2">
+  <Document>
+    <Folder>
+      <name>PropertyTax_DroneSurvey_Panvel_20260520</name>
+      <Placemark>
+        <name>110.7625751725</name>
+        <MultiGeometry>
+          <LineString>
+            <coordinates>73.128365136,18.987216541,0 73.126753571,18.986432289,0 73.128365136,18.987216541,0</coordinates>
+          </LineString>
+        </MultiGeometry>
+      </Placemark>
+    </Folder>
+  </Document>
+</kml>`;
+
+    const parsedLayers = await parseGeospatialFile(kml, "PANVEL_AOI.kml");
+    expect(() => validateImportedAoiLayers(parsedLayers)).toThrow(
+      /Invalid or corrupted AOI file.*MultiLineString.*Cannot upload this file/i,
+    );
+  });
+
+  it("rejects mixed GeometryCollection containing Point + LineString with an error", async () => {
+    const kml = `<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2">
+  <Document>
+    <Placemark>
+      <name>Unsupported</name>
+      <MultiGeometry>
+        <Point><coordinates>73.85,15.25,0</coordinates></Point>
+        <LineString><coordinates>73.8,15.2,0 73.9,15.3,0</coordinates></LineString>
+      </MultiGeometry>
+    </Placemark>
+  </Document>
+</kml>`;
+
+    await expect(parseGeospatialFile(kml, "mixed_only.kml")).rejects.toThrow(
+      /Unsupported geometry type \(GeometryCollection\)/i,
+    );
+  });
+
+  it("rejects empty or malformed KML files", async () => {
+    await expect(parseGeospatialFile("   ", "empty.kml")).rejects.toThrow(/empty/i);
+    await expect(
+      parseGeospatialFile("<kml><Document><Placemark></kml>", "corrupt.kml"),
+    ).rejects.toThrow(/Corrupted KML|Malformed XML|Invalid KML/i);
+  });
+
+  it("rejects KML with empty, non-numeric, out-of-range, or degenerate polygon coordinates", async () => {
+    const emptyCoordsKml = `<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2">
+  <Document>
+    <Placemark>
+      <Polygon><outerBoundaryIs><LinearRing><coordinates></coordinates></LinearRing></outerBoundaryIs></Polygon>
+    </Placemark>
+  </Document>
+</kml>`;
+    await expect(parseGeospatialFile(emptyCoordsKml, "empty-coords.kml")).rejects.toThrow(
+      /Corrupted \.KML file|No valid features/i,
+    );
+
+    const outOfRangeKml = `<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2">
+  <Document>
+    <Placemark>
+      <Point><coordinates>999,200,0</coordinates></Point>
+    </Placemark>
+  </Document>
+</kml>`;
+    await expect(parseGeospatialFile(outOfRangeKml, "out-of-range.kml")).rejects.toThrow(
+      /Corrupted \.KML file|invalid, empty, or out-of-range/i,
+    );
+
+    const zeroAreaKml = `<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2">
+  <Document>
+    <Placemark>
+      <Polygon>
+        <outerBoundaryIs>
+          <LinearRing>
+            <coordinates>73.1,18.9,0 73.1,18.9,0 73.1,18.9,0 73.1,18.9,0</coordinates>
+          </LinearRing>
+        </outerBoundaryIs>
+      </Polygon>
+    </Placemark>
+  </Document>
+</kml>`;
+    await expect(parseGeospatialFile(zeroAreaKml, "zero-area.kml")).rejects.toThrow(
+      /Corrupted \.KML file/i,
     );
   });
 });
