@@ -216,6 +216,103 @@ function extractKmlDocumentName(kmlText: string): string | null {
 }
 
 /**
+ * Validates raw KML XML text and extracts OpenLayers features and document name.
+ * Rejects empty files, malformed XML (<parsererror>), and documents missing a <kml> root.
+ */
+function parseAndValidateKml(kmlText: string): {
+  features: Feature[];
+  documentName: string | null;
+} {
+  if (!kmlText || !kmlText.trim()) {
+    throw new Error("Corrupted KML file: The file is empty.");
+  }
+
+  if (typeof DOMParser !== "undefined") {
+    const parser = new DOMParser();
+    const xmlDoc = parser.parseFromString(kmlText, "text/xml");
+    const parserErrors = xmlDoc.getElementsByTagName("parsererror");
+    if (parserErrors && parserErrors.length > 0) {
+      throw new Error("Corrupted KML file: Invalid or malformed XML structure.");
+    }
+    const rootName = xmlDoc.documentElement?.localName?.toLowerCase();
+    if (rootName !== "kml") {
+      throw new Error("Invalid KML file: Missing <kml> root element.");
+    }
+  }
+
+  try {
+    const kmlFormat = new KML({ extractStyles: false });
+    const features = kmlFormat.readFeatures(kmlText) as Feature[];
+    const documentName = extractKmlDocumentName(kmlText);
+    return { features, documentName };
+  } catch {
+    throw new Error("Corrupted or invalid KML format. Please check the file formatting.");
+  }
+}
+
+/**
+ * Validates that a parsed OpenLayers geometry has finite, non-empty,
+ * valid WGS84 coordinates and meets minimum vertex requirements for its type.
+ */
+function hasValidGeometryCoordinates(geometry: any): boolean {
+  if (!geometry || typeof geometry.getType !== "function") return false;
+  const geomType = geometry.getType();
+  const coords = typeof geometry.getCoordinates === "function" ? geometry.getCoordinates() : null;
+  if (!Array.isArray(coords) || coords.length === 0) return false;
+
+  const isValidPoint = (pt: any): boolean => {
+    if (!Array.isArray(pt) || pt.length < 2) return false;
+    const [lon, lat] = pt;
+    return (
+      typeof lon === "number" &&
+      typeof lat === "number" &&
+      Number.isFinite(lon) &&
+      Number.isFinite(lat) &&
+      lon >= -180 &&
+      lon <= 180 &&
+      lat >= -90 &&
+      lat <= 90
+    );
+  };
+
+  switch (geomType) {
+    case "Point":
+      return isValidPoint(coords);
+    case "MultiPoint":
+      return coords.length > 0 && coords.every(isValidPoint);
+    case "LineString":
+    case "LinearRing":
+      return coords.length >= 2 && coords.every(isValidPoint);
+    case "MultiLineString":
+      return (
+        coords.length > 0 &&
+        coords.every((line: any) => Array.isArray(line) && line.length >= 2 && line.every(isValidPoint))
+      );
+    case "Polygon":
+      return (
+        coords.length > 0 &&
+        Array.isArray(coords[0]) &&
+        coords[0].length >= 4 &&
+        coords.every((ring: any) => Array.isArray(ring) && ring.length >= 4 && ring.every(isValidPoint))
+      );
+    case "MultiPolygon":
+      return (
+        coords.length > 0 &&
+        coords.every(
+          (poly: any) =>
+            Array.isArray(poly) &&
+            poly.length > 0 &&
+            Array.isArray(poly[0]) &&
+            poly[0].length >= 4 &&
+            poly.every((ring: any) => Array.isArray(ring) && ring.length >= 4 && ring.every(isValidPoint)),
+        )
+      );
+    default:
+      return false;
+  }
+}
+
+/**
  * Parses geospatial files and extracts geometric features and attributes into DrawnLayer objects.
  * Supports:
  * - GeoJSON (.json, .geojson): FeatureCollection, single Feature, or Geometry objects
@@ -242,13 +339,9 @@ export async function parseGeospatialFile(
   if (ext === ".kml") {
     const textContent =
       typeof content === "string" ? content : new TextDecoder().decode(content);
-    try {
-      const kmlFormat = new KML({ extractStyles: false });
-      features = kmlFormat.readFeatures(textContent) as Feature[];
-      kmlDocumentName = extractKmlDocumentName(textContent);
-    } catch (err) {
-      throw new Error("Invalid KML format. Please check the file formatting.");
-    }
+    const parsed = parseAndValidateKml(textContent);
+    features = parsed.features;
+    kmlDocumentName = parsed.documentName;
   } else if (ext === ".kmz") {
     try {
       const buffer =
@@ -263,20 +356,24 @@ export async function parseGeospatialFile(
         throw new Error("No .kml file found inside the KMZ archive.");
       }
 
-      const kmlFormat = new KML({ extractStyles: false });
+      let lastEntryError: any = null;
       for (const entry of kmlEntries) {
         try {
           const kmlText = await zip.files[entry].async("text");
-          const kmlFeats = kmlFormat.readFeatures(kmlText) as Feature[];
-          if (kmlFeats && kmlFeats.length > 0) {
-            features.push(...kmlFeats);
+          const parsed = parseAndValidateKml(kmlText);
+          if (parsed.features && parsed.features.length > 0) {
+            features.push(...parsed.features);
           }
-          if (!kmlDocumentName) {
-            kmlDocumentName = extractKmlDocumentName(kmlText);
+          if (!kmlDocumentName && parsed.documentName) {
+            kmlDocumentName = parsed.documentName;
           }
         } catch (entryErr) {
+          lastEntryError = entryErr;
           logger.warn(`Failed to parse KML entry "${entry}" in KMZ:`, entryErr);
         }
+      }
+      if (features.length === 0 && lastEntryError) {
+        throw lastEntryError;
       }
     } catch (err: any) {
       throw new Error(err.message || "Failed to unpack or parse KMZ file.");
@@ -389,13 +486,12 @@ export async function parseGeospatialFile(
           }
         }
       } else if (hasKml) {
-        const kmlFormat = new KML({ extractStyles: false });
         for (const name of fileNames.filter((n) => n.toLowerCase().endsWith(".kml"))) {
           const kmlText = await zip.files[name].async("text");
-          const feats = kmlFormat.readFeatures(kmlText) as Feature[];
-          features.push(...feats);
-          if (!kmlDocumentName) {
-            kmlDocumentName = extractKmlDocumentName(kmlText);
+          const parsed = parseAndValidateKml(kmlText);
+          features.push(...parsed.features);
+          if (!kmlDocumentName && parsed.documentName) {
+            kmlDocumentName = parsed.documentName;
           }
         }
       } else if (hasGeoJson) {
@@ -472,15 +568,19 @@ export async function parseGeospatialFile(
   const baseName = fileName.replace(/\.[^/.]+$/, ""); // Strip file extension
   const geojsonFormatForExport = new GeoJSON();
   const warnedGeomTypes = new Set<string>();
+  let invalidGeomCount = 0;
 
   // Helper to validate whether a label candidate is meaningful (not empty, not generic like "Area Features", not "0")
   const isValidLabel = (val: unknown): boolean => {
     return !isGenericLabel(val);
   };
 
-  features.forEach((feature, index) => {
+  features.forEach((feature) => {
     const geometry = feature.getGeometry();
-    if (!geometry) return;
+    if (!geometry) {
+      invalidGeomCount++;
+      return;
+    }
 
     const geomType = geometry.getType();
     let type: DrawnLayer["type"] | null = null;
@@ -497,25 +597,35 @@ export async function parseGeospatialFile(
       type = "Polyline";
     } else if (geomType === "Polygon" || geomType === "MultiPolygon") {
       type = "Polygon";
-      try {
-        // Calculate geodesic area in square meters, divide by 10^6 to get sqkm
-        const calculatedArea = getArea(geometry, { projection: "EPSG:4326" });
-        if (!isNaN(calculatedArea)) {
-          area = calculatedArea / 1000000;
-        }
-      } catch (err) {
-        logger.error("Error calculating geodesic area for imported feature:", err);
-      }
     }
 
     if (!type) {
-      const warnMsg = `Skipping unsupported geometry type during import: ${geomType}`;
-      logger.warn(warnMsg);
-      if (!warnedGeomTypes.has(geomType)) {
-        warnedGeomTypes.add(geomType);
-        toast.warn(warnMsg);
-      }
+      logger.warn(`Skipping unsupported geometry type during import: ${geomType}`);
+      warnedGeomTypes.add(geomType);
       return;
+    }
+
+    if (!hasValidGeometryCoordinates(geometry)) {
+      logger.warn(`Skipping corrupted ${geomType} feature with invalid or empty coordinates.`);
+      invalidGeomCount++;
+      return;
+    }
+
+    if (type === "Polygon") {
+      try {
+        // Calculate geodesic area in square meters, divide by 10^6 to get sqkm
+        const calculatedArea = getArea(geometry, { projection: "EPSG:4326" });
+        if (isNaN(calculatedArea) || calculatedArea <= 0) {
+          logger.warn("Skipping degenerate Polygon feature with zero or invalid area.");
+          invalidGeomCount++;
+          return;
+        }
+        area = calculatedArea / 1000000;
+      } catch (err) {
+        logger.error("Error calculating geodesic area for imported feature:", err);
+        invalidGeomCount++;
+        return;
+      }
     }
 
     // Retrieve label from common metadata fields (case-insensitive), or use indexed filename fallback
@@ -614,6 +724,28 @@ export async function parseGeospatialFile(
     });
   });
 
+  if (layers.length === 0) {
+    if (warnedGeomTypes.size > 0) {
+      throw new Error(
+        `Corrupted or unsupported ${ext.toUpperCase()} file: Unsupported geometry type (${Array.from(warnedGeomTypes).join(", ")}). Cannot upload this file.`,
+      );
+    }
+    if (invalidGeomCount > 0) {
+      throw new Error(
+        `Corrupted ${ext.toUpperCase()} file: Contains invalid, empty, or out-of-range coordinates. Cannot upload this file.`,
+      );
+    }
+    throw new Error(`No valid features or geometries found in the ${ext.toUpperCase()} file.`);
+  }
+
+  // Only emit partial-skip warnings when at least one valid layer was extracted
+  warnedGeomTypes.forEach((geomType) => {
+    toast.warn(`Skipping unsupported geometry type during import: ${geomType}`);
+  });
+  if (invalidGeomCount > 0) {
+    toast.warn(`Skipped ${invalidGeomCount} corrupted feature(s) with invalid or empty coordinates.`);
+  }
+
   // Enforce the exact uploaded fileName (filename.shp, filename.zip, filename.geojson, filename.kml, filename.kmz)
   // across Selected AOI and MapView for all imported geospatial files.
   if (layers.length === 1) {
@@ -635,4 +767,47 @@ export async function parseGeospatialFile(
   }
 
   return layers;
+}
+
+/**
+ * Validates parsed geospatial layers before adding them as AOI layers in ImportPopup.
+ * Ensures at least one layer contains a valid Polygon or MultiPolygon with area > 0
+ * so AOI searches and data fetching can run. Throws a descriptive error otherwise.
+ */
+export function validateImportedAoiLayers(
+  layers: Omit<DrawnLayer, "id">[],
+): Omit<DrawnLayer, "id">[] {
+  if (!Array.isArray(layers) || layers.length === 0) {
+    throw new Error(
+      "No valid geospatial layers found. The file may be corrupted or unsupported.",
+    );
+  }
+
+  const validAoiLayers = layers.filter((layer) => {
+    const geomType = layer?.geojson?.geometry?.type;
+    return (
+      (geomType === "Polygon" || geomType === "MultiPolygon") &&
+      typeof layer.area === "number" &&
+      Number.isFinite(layer.area) &&
+      layer.area > 0
+    );
+  });
+
+  if (validAoiLayers.length === 0) {
+    const foundTypes = Array.from(
+      new Set(layers.map((l) => l?.geojson?.geometry?.type || l.type || "Unknown")),
+    ).join(", ");
+    throw new Error(
+      `Invalid or corrupted AOI file: Found ${foundTypes} geometry instead of a closed Polygon boundary. Cannot upload this file.`,
+    );
+  }
+
+  if (validAoiLayers.length < layers.length) {
+    const skippedCount = layers.length - validAoiLayers.length;
+    toast.warn(
+      `Skipped ${skippedCount} non-polygon feature(s) that cannot be used as an AOI boundary.`,
+    );
+  }
+
+  return validAoiLayers;
 }

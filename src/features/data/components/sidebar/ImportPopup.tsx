@@ -4,7 +4,10 @@ import { Paperclip, X, Loader2 } from "lucide-react";
 import { useLayersStore } from "../../../../store/useLayersStore";
 import { useSelectedAOIStore } from "../../hooks/useSelectedAOIStore";
 import { useMapStore } from "../../store/useMapStore";
-import { parseGeospatialFile } from "../../../../utils/geospatialUtils";
+import {
+  parseGeospatialFile,
+  validateImportedAoiLayers,
+} from "../../../../utils/geospatialUtils";
 import { logger } from "../../../../utils/logger";
 
 interface ImportPopupProps {
@@ -30,16 +33,19 @@ export const ImportPopup: React.FC<ImportPopupProps> = ({ onClose }) => {
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [isDragging, setIsDragging] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
       setSelectedFiles(Array.from(e.target.files));
+      setImportError(null);
     }
   };
 
   const handleClearFile = () => {
     setSelectedFiles([]);
+    setImportError(null);
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
     }
@@ -57,10 +63,13 @@ export const ImportPopup: React.FC<ImportPopupProps> = ({ onClose }) => {
 
   const handleConfirm = async () => {
     if (selectedFiles.length === 0) {
-      toast.error("Please select a file to import");
+      const msg = "Please select a file to import";
+      setImportError(msg);
+      toast.error(msg);
       return;
     }
 
+    setImportError(null);
     setIsLoading(true);
     try {
       let totalImported = 0;
@@ -150,14 +159,13 @@ export const ImportPopup: React.FC<ImportPopupProps> = ({ onClose }) => {
           const parsedLayers = await parseGeospatialFile(content, file.name, {
             shpCompanionFiles: companionOptions,
           });
+          const validLayers = validateImportedAoiLayers(parsedLayers);
 
-          if (parsedLayers && parsedLayers.length > 0) {
-            const newLayers = addLayers(parsedLayers);
-            if (!firstImportedLayerId && newLayers.length > 0) {
-              firstImportedLayerId = newLayers[0].id;
-            }
-            totalImported += newLayers.length;
+          const newLayers = addLayers(validLayers);
+          if (!firstImportedLayerId && newLayers.length > 0) {
+            firstImportedLayerId = newLayers[0].id;
           }
+          totalImported += newLayers.length;
         } catch (err: any) {
           logger.error(`Error importing file ${file.name}:`, err);
           errors.push(`${file.name}: ${err.message || err}`);
@@ -177,6 +185,7 @@ export const ImportPopup: React.FC<ImportPopupProps> = ({ onClose }) => {
       }
 
       if (errors.length > 0) {
+        setImportError(errors.join(" "));
         errors.forEach((err) => toast.error(err));
       }
 
@@ -210,11 +219,14 @@ export const ImportPopup: React.FC<ImportPopupProps> = ({ onClose }) => {
 
       if (validFiles.length > 0) {
         setSelectedFiles(validFiles);
+        setImportError(null);
         if (validFiles.length < filesArray.length) {
           toast.warning("Some files were skipped due to unsupported file type");
         }
       } else {
-        toast.error("Invalid file type. Allowed: .shp, .zip, .kml, .kmz, .json, .geojson");
+        const msg = "Invalid file type. Allowed: .shp, .zip, .kml, .kmz, .json, .geojson";
+        setImportError(msg);
+        toast.error(msg);
       }
     }
   };
@@ -275,6 +287,15 @@ export const ImportPopup: React.FC<ImportPopupProps> = ({ onClose }) => {
           <Paperclip className="text-primary h-4 w-4" />
         </div>
       </div>
+
+      {importError && (
+        <div
+          role="alert"
+          className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs leading-snug text-red-700"
+        >
+          {importError}
+        </div>
+      )}
 
       {/* Action Buttons */}
       <div className="mt-1 flex items-center justify-start gap-3">
