@@ -1,5 +1,14 @@
 import React from "react";
 
+export type CoordinateType = "lat" | "long";
+
+export type DMSInput = {
+  degree: number | string;
+  minutes: number | string;
+  seconds: number | string;
+  direction: string;
+};
+
 interface BoundCoordinatesProps {
   upperLeft: {
     latitude: string;
@@ -25,11 +34,24 @@ interface BoundCoordinatesProps {
     }>
   >;
 
-  upperLeftLatDMS: any;
-  upperLeftLonDMS: any;
+  upperLeftLatDMS: DMSInput | null;
+  upperLeftLonDMS: DMSInput | null;
 
-  lowerRightLatDMS: any;
-  lowerRightLonDMS: any;
+  lowerRightLatDMS: DMSInput | null;
+  lowerRightLonDMS: DMSInput | null;
+
+  onBoundDecimalChange: (
+    corner: "upperLeft" | "lowerRight",
+    coordType: CoordinateType,
+    value: string
+  ) => void;
+
+  onBoundDMSChange: (
+    corner: "upperLeft" | "lowerRight",
+    coordType: CoordinateType,
+    field: keyof DMSInput,
+    value: string
+  ) => void;
 
   decimalRegex: RegExp;
 
@@ -53,6 +75,9 @@ const BoundCoordinates: React.FC<BoundCoordinatesProps> = ({
   lowerRightLatDMS,
   lowerRightLonDMS,
 
+  onBoundDecimalChange,
+  onBoundDMSChange,
+
   decimalRegex,
 
   isValidBound,
@@ -66,129 +91,129 @@ const BoundCoordinates: React.FC<BoundCoordinatesProps> = ({
       <div className="px-2 py-1 text-[#3F3E3E]">
         <h2 className="mb-2 text-xs font-normal">Upper Left</h2>
 
-        <div className="grid grid-cols-[55px_95px_65px_65px_65px_45px] items-center gap-2 text-[10px]">
+        <div className="grid grid-cols-[55px_100px_50px_50px_50px_45px] items-center gap-1.5 text-[10px]">
           {/* Header */}
           <div></div>
-          <div className="text-center">Degree Decimal(DD)</div>
-          <div className="text-center">Degree °</div>
-          <div className="text-center">Minutes '</div>
-          <div className="text-center">Second "</div>
-          <div className="text-center">DMS</div>
+          <div className="text-center font-medium">Degree Decimal(DD)</div>
+          <div className="text-center font-medium">Degree °</div>
+          <div className="text-center font-medium">Minutes '</div>
+          <div className="text-center font-medium">Second "</div>
+          <div className="text-center font-medium">DMS</div>
 
           {/* Latitude */}
           <div className="text-[11px] font-bold">Latitude</div>
 
-          <div className="flex items-center gap-1">
-            <div className="flex items-center gap-1">
-              <input
-                value={upperLeft.latitude}
-                onChange={(e) => {
-                  const value = e.target.value;
-
-                  if (decimalRegex.test(value)) {
-                    setUpperLeft((prev) => ({
-                      ...prev,
-                      latitude: value,
-                    }));
-                  }
-                }}
-                inputMode="decimal"
-                className="h-[22px] w-[85px] rounded border px-1 text-xs"
-              />
-            </div>
-            <span className="text-[14px] font-medium">°</span>
+          <div className="flex items-center gap-0.5">
+            <input
+              type="text"
+              value={upperLeft.latitude}
+              onChange={(e) => onBoundDecimalChange("upperLeft", "lat", e.target.value)}
+              placeholder="e.g. 26.5074"
+              className="h-[22px] w-[80px] rounded border border-gray-300 px-1 text-xs outline-none focus:border-primary"
+            />
+            <span className="text-[13px] font-medium text-gray-500">°</span>
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-0.5">
             <input
-              value={upperLeftLatDMS?.degree || ""}
-              readOnly
-              className="h-[22px] w-[55px] rounded border px-1 text-xs"
+              type="text"
+              value={upperLeftLatDMS?.degree !== undefined ? upperLeftLatDMS.degree : ""}
+              onChange={(e) => onBoundDMSChange("upperLeft", "lat", "degree", e.target.value)}
+              placeholder="0"
+              className="h-[22px] w-[42px] rounded border border-gray-300 px-1 text-center text-xs outline-none focus:border-primary"
             />
-            <span className="text-[14px] font-medium">°</span>
+            <span className="text-[13px] font-medium text-gray-500">°</span>
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-0.5">
             <input
-              value={upperLeftLatDMS?.minutes || ""}
-              readOnly
-              className="h-[22px] w-[55px] rounded border px-1 text-xs"
+              type="text"
+              value={upperLeftLatDMS?.minutes !== undefined ? upperLeftLatDMS.minutes : ""}
+              onChange={(e) => onBoundDMSChange("upperLeft", "lat", "minutes", e.target.value)}
+              placeholder="0"
+              className="h-[22px] w-[42px] rounded border border-gray-300 px-1 text-center text-xs outline-none focus:border-primary"
             />
-            <span className="text-[14px] font-medium">'</span>
+            <span className="text-[13px] font-medium text-gray-500">'</span>
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-0.5">
             <input
-              value={upperLeftLatDMS?.seconds || ""}
-              readOnly
-              className="h-[22px] w-[55px] rounded border px-1 text-xs"
+              type="text"
+              value={upperLeftLatDMS?.seconds !== undefined ? upperLeftLatDMS.seconds : ""}
+              onChange={(e) => onBoundDMSChange("upperLeft", "lat", "seconds", e.target.value)}
+              placeholder="0"
+              className="h-[22px] w-[42px] rounded border border-gray-300 px-1 text-center text-xs outline-none focus:border-primary"
             />
-            <span className="text-[14px] font-medium">"</span>
+            <span className="text-[13px] font-medium text-gray-500">"</span>
           </div>
 
-          <div className="flex items-center gap-1">
-            <input
-              value={upperLeftLatDMS?.direction || ""}
-              readOnly
-              className="h-[22px] w-[45px] rounded border px-1 text-xs"
-            />
+          <div className="flex items-center">
+            <select
+              value={upperLeftLatDMS?.direction || "N"}
+              onChange={(e) => onBoundDMSChange("upperLeft", "lat", "direction", e.target.value)}
+              className="h-[22px] w-[42px] rounded border border-gray-300 bg-white px-0.5 text-xs outline-none focus:border-primary"
+            >
+              <option value="N">N</option>
+              <option value="S">S</option>
+            </select>
           </div>
 
           {/* Longitude */}
           <div className="text-[11px] font-bold">Longitude</div>
 
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-0.5">
             <input
+              type="text"
               value={upperLeft.longitude}
-              onChange={(e) => {
-                const value = e.target.value;
-
-                if (decimalRegex.test(value)) {
-                  setUpperLeft((prev) => ({
-                    ...prev,
-                    longitude: value,
-                  }));
-                }
-              }}
-              inputMode="decimal"
-              className="h-[22px] w-[85px] rounded border px-1 text-xs"
+              onChange={(e) => onBoundDecimalChange("upperLeft", "long", e.target.value)}
+              placeholder="e.g. 80.2345"
+              className="h-[22px] w-[80px] rounded border border-gray-300 px-1 text-xs outline-none focus:border-primary"
             />
-            <span className="text-[14px] font-medium">°</span>
+            <span className="text-[13px] font-medium text-gray-500">°</span>
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-0.5">
             <input
-              value={upperLeftLonDMS?.degree || ""}
-              readOnly
-              className="h-[22px] w-[55px] rounded border px-1 text-xs"
+              type="text"
+              value={upperLeftLonDMS?.degree !== undefined ? upperLeftLonDMS.degree : ""}
+              onChange={(e) => onBoundDMSChange("upperLeft", "long", "degree", e.target.value)}
+              placeholder="0"
+              className="h-[22px] w-[42px] rounded border border-gray-300 px-1 text-center text-xs outline-none focus:border-primary"
             />
-            <span className="text-[14px] font-medium">°</span>
+            <span className="text-[13px] font-medium text-gray-500">°</span>
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-0.5">
             <input
-              value={upperLeftLonDMS?.minutes || ""}
-              readOnly
-              className="h-[22px] w-[55px] rounded border px-1 text-xs"
+              type="text"
+              value={upperLeftLonDMS?.minutes !== undefined ? upperLeftLonDMS.minutes : ""}
+              onChange={(e) => onBoundDMSChange("upperLeft", "long", "minutes", e.target.value)}
+              placeholder="0"
+              className="h-[22px] w-[42px] rounded border border-gray-300 px-1 text-center text-xs outline-none focus:border-primary"
             />
-            <span className="text-[14px] font-medium">'</span>
+            <span className="text-[13px] font-medium text-gray-500">'</span>
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-0.5">
             <input
-              value={upperLeftLonDMS?.seconds || ""}
-              readOnly
-              className="h-[22px] w-[55px] rounded border px-1 text-xs"
+              type="text"
+              value={upperLeftLonDMS?.seconds !== undefined ? upperLeftLonDMS.seconds : ""}
+              onChange={(e) => onBoundDMSChange("upperLeft", "long", "seconds", e.target.value)}
+              placeholder="0"
+              className="h-[22px] w-[42px] rounded border border-gray-300 px-1 text-center text-xs outline-none focus:border-primary"
             />
-            <span className="text-[14px] font-medium">"</span>
+            <span className="text-[13px] font-medium text-gray-500">"</span>
           </div>
 
-          <div className="flex items-center gap-1">
-            <input
-              value={upperLeftLonDMS?.direction || ""}
-              readOnly
-              className="h-[22px] w-[45px] rounded border px-1 text-xs"
-            />
+          <div className="flex items-center">
+            <select
+              value={upperLeftLonDMS?.direction || "E"}
+              onChange={(e) => onBoundDMSChange("upperLeft", "long", "direction", e.target.value)}
+              className="h-[22px] w-[42px] rounded border border-gray-300 bg-white px-0.5 text-xs outline-none focus:border-primary"
+            >
+              <option value="E">E</option>
+              <option value="W">W</option>
+            </select>
           </div>
         </div>
       </div>
@@ -198,129 +223,129 @@ const BoundCoordinates: React.FC<BoundCoordinatesProps> = ({
       <div className="px-2 py-1 text-[#3F3E3E]">
         <h2 className="mb-2 text-xs font-normal">Lower Right </h2>
 
-        <div className="grid grid-cols-[55px_95px_65px_65px_65px_45px] items-center gap-2 text-[10px]">
+        <div className="grid grid-cols-[55px_100px_50px_50px_50px_45px] items-center gap-1.5 text-[10px]">
           {/* Header */}
           <div></div>
-          <div className="text-center">Degree Decimal(DD)</div>
-          <div className="text-center">Degree °</div>
-          <div className="text-center">Minutes '</div>
-          <div className="text-center">Second "</div>
-          <div className="text-center">DMS</div>
+          <div className="text-center font-medium">Degree Decimal(DD)</div>
+          <div className="text-center font-medium">Degree °</div>
+          <div className="text-center font-medium">Minutes '</div>
+          <div className="text-center font-medium">Second "</div>
+          <div className="text-center font-medium">DMS</div>
 
           {/* Latitude */}
           <div className="text-[11px] font-bold">Latitude</div>
 
-          <div className="flex items-center gap-1">
-            <div className="flex items-center gap-1">
-              <input
-                value={lowerRight.latitude}
-                onChange={(e) => {
-                  const value = e.target.value;
-
-                  if (decimalRegex.test(value)) {
-                    setLowerRight((prev) => ({
-                      ...prev,
-                      latitude: value,
-                    }));
-                  }
-                }}
-                inputMode="decimal"
-                className="h-[22px] w-[85px] rounded border px-1 text-xs"
-              />
-            </div>
-            <span className="text-[14px] font-medium">°</span>
+          <div className="flex items-center gap-0.5">
+            <input
+              type="text"
+              value={lowerRight.latitude}
+              onChange={(e) => onBoundDecimalChange("lowerRight", "lat", e.target.value)}
+              placeholder="e.g. 26.5074"
+              className="h-[22px] w-[80px] rounded border border-gray-300 px-1 text-xs outline-none focus:border-primary"
+            />
+            <span className="text-[13px] font-medium text-gray-500">°</span>
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-0.5">
             <input
-              value={lowerRightLatDMS?.degree || ""}
-              readOnly
-              className="h-[22px] w-[55px] rounded border px-1 text-xs"
+              type="text"
+              value={lowerRightLatDMS?.degree !== undefined ? lowerRightLatDMS.degree : ""}
+              onChange={(e) => onBoundDMSChange("lowerRight", "lat", "degree", e.target.value)}
+              placeholder="0"
+              className="h-[22px] w-[42px] rounded border border-gray-300 px-1 text-center text-xs outline-none focus:border-primary"
             />
-            <span className="text-[14px] font-medium">°</span>
+            <span className="text-[13px] font-medium text-gray-500">°</span>
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-0.5">
             <input
-              value={lowerRightLatDMS?.minutes || ""}
-              readOnly
-              className="h-[22px] w-[55px] rounded border px-1 text-xs"
+              type="text"
+              value={lowerRightLatDMS?.minutes !== undefined ? lowerRightLatDMS.minutes : ""}
+              onChange={(e) => onBoundDMSChange("lowerRight", "lat", "minutes", e.target.value)}
+              placeholder="0"
+              className="h-[22px] w-[42px] rounded border border-gray-300 px-1 text-center text-xs outline-none focus:border-primary"
             />
-            <span className="text-[14px] font-medium">'</span>
+            <span className="text-[13px] font-medium text-gray-500">'</span>
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-0.5">
             <input
-              value={lowerRightLatDMS?.seconds || ""}
-              readOnly
-              className="h-[22px] w-[55px] rounded border px-1 text-xs"
+              type="text"
+              value={lowerRightLatDMS?.seconds !== undefined ? lowerRightLatDMS.seconds : ""}
+              onChange={(e) => onBoundDMSChange("lowerRight", "lat", "seconds", e.target.value)}
+              placeholder="0"
+              className="h-[22px] w-[42px] rounded border border-gray-300 px-1 text-center text-xs outline-none focus:border-primary"
             />
-            <span className="text-[14px] font-medium">"</span>
+            <span className="text-[13px] font-medium text-gray-500">"</span>
           </div>
 
-          <div className="flex items-center gap-1">
-            <input
-              value={lowerRightLatDMS?.direction || ""}
-              readOnly
-              className="h-[22px] w-[45px] rounded border px-1 text-xs"
-            />
+          <div className="flex items-center">
+            <select
+              value={lowerRightLatDMS?.direction || "N"}
+              onChange={(e) => onBoundDMSChange("lowerRight", "lat", "direction", e.target.value)}
+              className="h-[22px] w-[42px] rounded border border-gray-300 bg-white px-0.5 text-xs outline-none focus:border-primary"
+            >
+              <option value="N">N</option>
+              <option value="S">S</option>
+            </select>
           </div>
 
           {/* Longitude */}
           <div className="text-[11px] font-bold">Longitude</div>
 
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-0.5">
             <input
+              type="text"
               value={lowerRight.longitude}
-              onChange={(e) => {
-                const value = e.target.value;
-
-                if (decimalRegex.test(value)) {
-                  setLowerRight((prev) => ({
-                    ...prev,
-                    longitude: value,
-                  }));
-                }
-              }}
-              inputMode="decimal"
-              className="h-[22px] w-[85px] rounded border px-1 text-xs"
+              onChange={(e) => onBoundDecimalChange("lowerRight", "long", e.target.value)}
+              placeholder="e.g. 80.2345"
+              className="h-[22px] w-[80px] rounded border border-gray-300 px-1 text-xs outline-none focus:border-primary"
             />
-            <span className="text-[14px] font-medium">°</span>
+            <span className="text-[13px] font-medium text-gray-500">°</span>
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-0.5">
             <input
-              value={lowerRightLonDMS?.degree || ""}
-              readOnly
-              className="h-[22px] w-[55px] rounded border px-1 text-xs"
+              type="text"
+              value={lowerRightLonDMS?.degree !== undefined ? lowerRightLonDMS.degree : ""}
+              onChange={(e) => onBoundDMSChange("lowerRight", "long", "degree", e.target.value)}
+              placeholder="0"
+              className="h-[22px] w-[42px] rounded border border-gray-300 px-1 text-center text-xs outline-none focus:border-primary"
             />
-            <span className="text-[14px] font-medium">°</span>
+            <span className="text-[13px] font-medium text-gray-500">°</span>
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-0.5">
             <input
-              value={lowerRightLonDMS?.minutes || ""}
-              readOnly
-              className="h-[22px] w-[55px] rounded border px-1 text-xs"
+              type="text"
+              value={lowerRightLonDMS?.minutes !== undefined ? lowerRightLonDMS.minutes : ""}
+              onChange={(e) => onBoundDMSChange("lowerRight", "long", "minutes", e.target.value)}
+              placeholder="0"
+              className="h-[22px] w-[42px] rounded border border-gray-300 px-1 text-center text-xs outline-none focus:border-primary"
             />
-            <span className="text-[14px] font-medium">'</span>
+            <span className="text-[13px] font-medium text-gray-500">'</span>
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-0.5">
             <input
-              value={lowerRightLonDMS?.seconds || ""}
-              readOnly
-              className="h-[22px] w-[55px] rounded border px-1 text-xs"
+              type="text"
+              value={lowerRightLonDMS?.seconds !== undefined ? lowerRightLonDMS.seconds : ""}
+              onChange={(e) => onBoundDMSChange("lowerRight", "long", "seconds", e.target.value)}
+              placeholder="0"
+              className="h-[22px] w-[42px] rounded border border-gray-300 px-1 text-center text-xs outline-none focus:border-primary"
             />
-            <span className="text-[14px] font-medium">"</span>
+            <span className="text-[13px] font-medium text-gray-500">"</span>
           </div>
 
-          <div className="flex items-center gap-1">
-            <input
-              value={lowerRightLonDMS?.direction || ""}
-              readOnly
-              className="h-[22px] w-[45px] rounded border px-1 text-xs"
-            />
+          <div className="flex items-center">
+            <select
+              value={lowerRightLonDMS?.direction || "E"}
+              onChange={(e) => onBoundDMSChange("lowerRight", "long", "direction", e.target.value)}
+              className="h-[22px] w-[42px] rounded border border-gray-300 bg-white px-0.5 text-xs outline-none focus:border-primary"
+            >
+              <option value="E">E</option>
+              <option value="W">W</option>
+            </select>
           </div>
         </div>
       </div>

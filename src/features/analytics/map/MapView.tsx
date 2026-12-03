@@ -43,6 +43,9 @@ export default function MapView() {
   const [mapLoaded, setMapLoaded] = useState(false);
   const [isSupported, setIsSupported] = useState(true);
 
+
+
+
   useEffect(() => {
     if (!isWebGLSupported()) {
       console.error("[maplibre] WebGL is not supported on this device/browser.");
@@ -78,7 +81,9 @@ export default function MapView() {
           zoom: 16,
           pitch: mapType === "3d" ? 60 : 0,
           bearing: mapType === "3d" ? -20 : 0,
-          preserveDrawingBuffer: true,
+          canvasContextAttributes: {
+            preserveDrawingBuffer: true,
+          },
         });
 
         mapInstance.on("styleimagemissing", (e) => {
@@ -191,7 +196,7 @@ export default function MapView() {
       const draw = new TerraDraw({
         adapter: new TerraDrawMapLibreGLAdapter({ map }),
         modes: [
-          new TerraDrawRenderMode({ modeName: "render" }),
+          new TerraDrawRenderMode({ modeName: "render", styles: {} }),
           new TerraDrawPolygonMode(),
           new TerraDrawRectangleMode(),
           new TerraDrawCircleMode(),
@@ -244,7 +249,7 @@ export default function MapView() {
       if (drawInstanceRef.current) {
         try {
           drawInstanceRef.current.stop();
-        } catch {}
+        } catch { }
         drawInstanceRef.current = null;
       }
     };
@@ -269,7 +274,25 @@ export default function MapView() {
       console.warn("Error setting TerraDraw mode:", err);
     }
   }, [activeDrawTool]);
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && activeDrawTool) {
+        const draw = drawInstanceRef.current;
+        if (draw) {
+          try {
+            draw.setMode("render");
+            draw.clear();
+          } catch (err) {
+            console.warn("Error stopping TerraDraw on Escape:", err);
+          }
+        }
+        setActiveDrawTool(null);
+      }
+    };
 
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [activeDrawTool, setActiveDrawTool]);
   // Display drawn / active raster AOI boundary outline on map
   const rasters = useRasterStore((state) => state.rasters);
   const fitRasterId = useRasterStore((state) => state.fitRasterId);
@@ -283,31 +306,35 @@ export default function MapView() {
 
     const targetRaster = rasters.find((r) => r.id === fitRasterId) || rasters[rasters.length - 1];
 
-    if (!targetRaster || !targetRaster.aoi || targetRaster.aoi.length !== 4) {
+    if (!targetRaster || (!targetRaster.aoiGeometry && (!targetRaster.aoi || targetRaster.aoi.length !== 4))) {
       if (map.getLayer(lineLayerId)) map.removeLayer(lineLayerId);
       if (map.getLayer(fillLayerId)) map.removeLayer(fillLayerId);
       if (map.getSource(sourceId)) map.removeSource(sourceId);
       return;
     }
 
-    const [minLon, minLat, maxLon, maxLat] = targetRaster.aoi;
+    const geometry = targetRaster.aoiGeometry ?? (() => {
+      const [minLon, minLat, maxLon, maxLat] = targetRaster.aoi!;
+      return {
+        type: "Polygon",
+        coordinates: [
+          [
+            [minLon, maxLat],
+            [maxLon, maxLat],
+            [maxLon, minLat],
+            [minLon, minLat],
+            [minLon, maxLat],
+          ],
+        ],
+      };
+    })();
+
     const geojson: any = {
       type: "FeatureCollection",
       features: [
         {
           type: "Feature",
-          geometry: {
-            type: "Polygon",
-            coordinates: [
-              [
-                [minLon, maxLat],
-                [maxLon, maxLat],
-                [maxLon, minLat],
-                [minLon, minLat],
-                [minLon, maxLat],
-              ],
-            ],
-          },
+          geometry,
           properties: {
             name: targetRaster.name,
           },
@@ -345,6 +372,7 @@ export default function MapView() {
       });
     }
   }, [mapLoaded, map, rasters, fitRasterId]);
+
 
   if (!isSupported) {
     return (

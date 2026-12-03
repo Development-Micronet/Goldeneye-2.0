@@ -63,6 +63,8 @@ interface MapState {
   setDrawRectangleCoords: (coords: RectangleCoords | null) => void;
   setFitLayerId: (id: string | null) => void;
   setSelectedLayerId: (id: string | null) => void;
+  mapInstance: any | null;
+  setMapInstance: (map: any | null) => void;
   resetMapState: () => void;
   clearMapState: () => void;
 }
@@ -79,6 +81,8 @@ export const useMapStore = create<MapState>((set) => ({
   fitLayerId: null,
   selectedLayerId: null,
   flyToProduct: null,
+  mapInstance: null,
+  setMapInstance: (map) => set({ mapInstance: map }),
   searchLocation: null,
 
   setSearchLocation: (location) =>

@@ -99,8 +99,8 @@ export const CoordinateSettingsModal: React.FC<CoordinateSettingsModalProps> = (
   const rectHeight = Number(height);
   const decimalRegex = /^-?\d*\.?\d*$/;
 
-  
- 
+
+
   const convertToDMS = (value: number, type: CoordinateType): DMS => {
     const abs = Math.abs(value);
 
@@ -140,9 +140,17 @@ export const CoordinateSettingsModal: React.FC<CoordinateSettingsModalProps> = (
   const [dmsDrafts, setDmsDrafts] = useState<{
     lat: Partial<DMS>;
     long: Partial<DMS>;
+    ulLat: Partial<DMS>;
+    ulLon: Partial<DMS>;
+    lrLat: Partial<DMS>;
+    lrLon: Partial<DMS>;
   }>({
     lat: {},
     long: {},
+    ulLat: {},
+    ulLon: {},
+    lrLat: {},
+    lrLon: {},
   });
 
   const getDMS = (value: string, type: CoordinateType) => {
@@ -206,6 +214,91 @@ export const CoordinateSettingsModal: React.FC<CoordinateSettingsModalProps> = (
       const formatted = Number(decimal.toFixed(6)).toString();
       if (type === "lat") setLatitude(formatted);
       else setLongitude(formatted);
+    }
+  };
+
+  type BoundCorner = "upperLeft" | "lowerRight";
+
+  const handleBoundDecimalChange = (
+    corner: BoundCorner,
+    coordType: CoordinateType,
+    value: string
+  ) => {
+    const draftKey =
+      corner === "upperLeft"
+        ? coordType === "lat"
+          ? "ulLat"
+          : "ulLon"
+        : coordType === "lat"
+          ? "lrLat"
+          : "lrLon";
+
+    setDmsDrafts((prev) => ({ ...prev, [draftKey]: {} }));
+
+    const setter = corner === "upperLeft" ? setUpperLeft : setLowerRight;
+    const key = coordType === "lat" ? "latitude" : "longitude";
+    setter((prev) => ({ ...prev, [key]: value }));
+  };
+
+  const handleBoundDMSChange = (
+    corner: BoundCorner,
+    coordType: CoordinateType,
+    field: keyof DMS,
+    val: string
+  ) => {
+    const isUL = corner === "upperLeft";
+    const isLat = coordType === "lat";
+    const draftKey = isUL ? (isLat ? "ulLat" : "ulLon") : (isLat ? "lrLat" : "lrLon");
+
+    const computedDMS = isUL
+      ? isLat
+        ? upperLeftLatDMS
+        : upperLeftLonDMS
+      : isLat
+        ? lowerRightLatDMS
+        : lowerRightLonDMS;
+
+    const fallback = {
+      degree: "",
+      minutes: "",
+      seconds: "",
+      direction: isLat ? "N" : "E",
+    };
+
+    const newDraft = {
+      ...(computedDMS ?? fallback),
+      ...dmsDrafts[draftKey],
+      [field]: val,
+    };
+
+    setDmsDrafts((prev) => ({ ...prev, [draftKey]: newDraft }));
+
+    const degStr = String(newDraft.degree ?? "");
+    const minStr = String(newDraft.minutes ?? "");
+    const secStr = String(newDraft.seconds ?? "");
+    const dir = String(newDraft.direction || (isLat ? "N" : "E"));
+
+    const setter = isUL ? setUpperLeft : setLowerRight;
+    const key = isLat ? "latitude" : "longitude";
+
+    if (degStr === "" && minStr === "" && secStr === "") {
+      setter((prev) => ({ ...prev, [key]: "" }));
+      return;
+    }
+
+    const deg = Number(degStr) || 0;
+    const min = Number(minStr) || 0;
+    const sec = Number(secStr) || 0;
+
+    let decimal = deg + min / 60 + sec / 3600;
+    if (dir === "S" || dir === "W") {
+      decimal *= -1;
+    }
+
+    const max = isLat ? 90 : 180;
+    if (Math.abs(decimal) <= max) {
+      const formatted = Number(decimal.toFixed(6)).toString();
+      setter((prev) => ({ ...prev, [key]: formatted }));
     }
   };
   // const handlePlot = () => {
@@ -391,7 +484,14 @@ export const CoordinateSettingsModal: React.FC<CoordinateSettingsModalProps> = (
     });
   };
   const handleReset = () => {
-    setDmsDrafts({ lat: {}, long: {} });
+    setDmsDrafts({
+      lat: {},
+      long: {},
+      ulLat: {},
+      ulLon: {},
+      lrLat: {},
+      lrLon: {},
+    });
     setLatitude("");
     setLongitude("");
 
@@ -441,27 +541,67 @@ export const CoordinateSettingsModal: React.FC<CoordinateSettingsModalProps> = (
   const latitudeDMS: DMS | null =
     baseLatitudeDMS || dmsDrafts.lat.degree !== undefined
       ? ({
-          degree: dmsDrafts.lat.degree ?? baseLatitudeDMS?.degree ?? "",
-          minutes: dmsDrafts.lat.minutes ?? baseLatitudeDMS?.minutes ?? "",
-          seconds: dmsDrafts.lat.seconds ?? baseLatitudeDMS?.seconds ?? "",
-          direction: dmsDrafts.lat.direction ?? baseLatitudeDMS?.direction ?? "N",
-        } as DMS)
+        degree: dmsDrafts.lat.degree ?? baseLatitudeDMS?.degree ?? "",
+        minutes: dmsDrafts.lat.minutes ?? baseLatitudeDMS?.minutes ?? "",
+        seconds: dmsDrafts.lat.seconds ?? baseLatitudeDMS?.seconds ?? "",
+        direction: dmsDrafts.lat.direction ?? baseLatitudeDMS?.direction ?? "N",
+      } as DMS)
       : null;
 
   const longitudeDMS: DMS | null =
     baseLongitudeDMS || dmsDrafts.long.degree !== undefined
       ? ({
-          degree: dmsDrafts.long.degree ?? baseLongitudeDMS?.degree ?? "",
-          minutes: dmsDrafts.long.minutes ?? baseLongitudeDMS?.minutes ?? "",
-          seconds: dmsDrafts.long.seconds ?? baseLongitudeDMS?.seconds ?? "",
-          direction: dmsDrafts.long.direction ?? baseLongitudeDMS?.direction ?? "E",
-        } as DMS)
+        degree: dmsDrafts.long.degree ?? baseLongitudeDMS?.degree ?? "",
+        minutes: dmsDrafts.long.minutes ?? baseLongitudeDMS?.minutes ?? "",
+        seconds: dmsDrafts.long.seconds ?? baseLongitudeDMS?.seconds ?? "",
+        direction: dmsDrafts.long.direction ?? baseLongitudeDMS?.direction ?? "E",
+      } as DMS)
       : null;
 
-  const upperLeftLatDMS = getDMS(upperLeft.latitude, "lat");
-  const upperLeftLonDMS = getDMS(upperLeft.longitude, "long");
-  const lowerRightLatDMS = getDMS(lowerRight.latitude, "lat");
-  const lowerRightLonDMS = getDMS(lowerRight.longitude, "long");
+  const baseUpperLeftLatDMS = getDMS(upperLeft.latitude, "lat");
+  const baseUpperLeftLonDMS = getDMS(upperLeft.longitude, "long");
+  const baseLowerRightLatDMS = getDMS(lowerRight.latitude, "lat");
+  const baseLowerRightLonDMS = getDMS(lowerRight.longitude, "long");
+
+  const upperLeftLatDMS: DMS | null =
+    baseUpperLeftLatDMS || dmsDrafts.ulLat.degree !== undefined
+      ? ({
+        degree: dmsDrafts.ulLat.degree ?? baseUpperLeftLatDMS?.degree ?? "",
+        minutes: dmsDrafts.ulLat.minutes ?? baseUpperLeftLatDMS?.minutes ?? "",
+        seconds: dmsDrafts.ulLat.seconds ?? baseUpperLeftLatDMS?.seconds ?? "",
+        direction: dmsDrafts.ulLat.direction ?? baseUpperLeftLatDMS?.direction ?? "N",
+      } as DMS)
+      : null;
+
+  const upperLeftLonDMS: DMS | null =
+    baseUpperLeftLonDMS || dmsDrafts.ulLon.degree !== undefined
+      ? ({
+        degree: dmsDrafts.ulLon.degree ?? baseUpperLeftLonDMS?.degree ?? "",
+        minutes: dmsDrafts.ulLon.minutes ?? baseUpperLeftLonDMS?.minutes ?? "",
+        seconds: dmsDrafts.ulLon.seconds ?? baseUpperLeftLonDMS?.seconds ?? "",
+        direction: dmsDrafts.ulLon.direction ?? baseUpperLeftLonDMS?.direction ?? "E",
+      } as DMS)
+      : null;
+
+  const lowerRightLatDMS: DMS | null =
+    baseLowerRightLatDMS || dmsDrafts.lrLat.degree !== undefined
+      ? ({
+        degree: dmsDrafts.lrLat.degree ?? baseLowerRightLatDMS?.degree ?? "",
+        minutes: dmsDrafts.lrLat.minutes ?? baseLowerRightLatDMS?.minutes ?? "",
+        seconds: dmsDrafts.lrLat.seconds ?? baseLowerRightLatDMS?.seconds ?? "",
+        direction: dmsDrafts.lrLat.direction ?? baseLowerRightLatDMS?.direction ?? "N",
+      } as DMS)
+      : null;
+
+  const lowerRightLonDMS: DMS | null =
+    baseLowerRightLonDMS || dmsDrafts.lrLon.degree !== undefined
+      ? ({
+        degree: dmsDrafts.lrLon.degree ?? baseLowerRightLonDMS?.degree ?? "",
+        minutes: dmsDrafts.lrLon.minutes ?? baseLowerRightLonDMS?.minutes ?? "",
+        seconds: dmsDrafts.lrLon.seconds ?? baseLowerRightLonDMS?.seconds ?? "",
+        direction: dmsDrafts.lrLon.direction ?? baseLowerRightLonDMS?.direction ?? "E",
+      } as DMS)
+      : null;
   const isValidBound: boolean =
     !!upperLeft.latitude &&
     !!upperLeft.longitude &&
@@ -546,6 +686,8 @@ export const CoordinateSettingsModal: React.FC<CoordinateSettingsModalProps> = (
           upperLeftLonDMS={upperLeftLonDMS}
           lowerRightLatDMS={lowerRightLatDMS}
           lowerRightLonDMS={lowerRightLonDMS}
+          onBoundDecimalChange={handleBoundDecimalChange}
+          onBoundDMSChange={handleBoundDMSChange}
           decimalRegex={decimalRegex}
           isValidBound={isValidBound}
           handleReset={handleReset}

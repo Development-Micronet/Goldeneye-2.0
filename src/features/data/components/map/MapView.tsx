@@ -7,8 +7,6 @@ import useZoomStore, { UNRESTRICTED_MAX_ZOOM } from "../../hooks/useZoomStore";
 import { useIsSpecialZoomCategory } from "../../../../utils/zoomPermissions";
 import { useMapStore } from "../../store/useMapStore";
 import { type SelectedArchiveProduct, useArchiveProductStore } from "../sidebar/store/useArchiveProductStore";
-
-
 import Collection from "ol/Collection";
 import Feature from "ol/Feature";
 import OLMap from "ol/Map";
@@ -18,6 +16,7 @@ import View from "ol/View";
 import { defaults as defaultControls } from "ol/control";
 import GeoJSON from "ol/format/GeoJSON";
 import type { Type } from "ol/geom/Geometry";
+import SimpleGeometry from "ol/geom/SimpleGeometry";
 import Point from "ol/geom/Point";
 import Polygon from "ol/geom/Polygon";
 import Draw, { createBox } from "ol/interaction/Draw";
@@ -26,6 +25,7 @@ import Select from "ol/interaction/Select";
 import { click } from "ol/events/condition";
 import Snap from "ol/interaction/Snap";
 import BaseLayer from "ol/layer/Base";
+import Layer from "ol/layer/Layer";
 import { getVectorContext } from "ol/render";
 import ImageLayer from "ol/layer/Image";
 import TileLayer from "ol/layer/Tile";
@@ -51,9 +51,8 @@ import { logger } from "../../../../utils/logger";
 import { useArchiveHoverStore } from "../../hooks/useArchiveHoverStore";
 import { usePinnedProductStore } from "../../hooks/usePinnedProductStore";
 import { useSelectedAOIStore } from "../../hooks/useSelectedAOIStore";
-
 import { useRasterLayers } from "./core/useRasterLayers";
-import { useAuthStore } from "../../../../store/useAuthStore";
+
 
 const createOrbitBadgeCanvas = (text: string): HTMLCanvasElement => {
   const canvas = document.createElement("canvas");
@@ -237,7 +236,7 @@ export default function MapView() {
 
         const geometry = feature.getGeometry();
 
-        if (!geometry) return;
+        if (!geometry || !(geometry instanceof SimpleGeometry)) return;
 
         console.log(
           "New coordinates:",
@@ -843,23 +842,7 @@ export default function MapView() {
         }
       }
 
-      // if (activeTool === "Polyline") {
-      //   const geometry = feature.getGeometry();
-      //   if (geometry && geometry.getType() === "LineString") {
-      //     const bufferVal = parseFloat(polylineBufferDistance) || 0;
-      //     if (bufferVal > 0) {
-      //       const buffered = turf.buffer(rawGeoJSON as any, bufferVal, { units: "kilometers" });
-      //       const bufferedFeature = geojsonFormat.readFeature(buffered, {
-      //         dataProjection: "EPSG:4326",
-      //         featureProjection: mapProjection,
-      //       });
-      //       const bufferedGeom = (bufferedFeature as any).getGeometry();
-      //       if (bufferedGeom) {
-      //         feature.setGeometry(bufferedGeom);
-      //       }
-      //     }
-      //   }
-      // }
+
       if (activeTool === "Polyline") {
         const geometry = feature.getGeometry();
 
@@ -884,7 +867,10 @@ export default function MapView() {
               featureProjection: mapProjection,
             });
 
-            const bufferedGeom = bufferedFeature.getGeometry();
+            const singleBufferedFeature = Array.isArray(bufferedFeature)
+              ? bufferedFeature[0]
+              : bufferedFeature;
+            const bufferedGeom = singleBufferedFeature?.getGeometry();
 
             if (bufferedGeom) {
               feature.setGeometry(bufferedGeom);
@@ -997,6 +983,23 @@ export default function MapView() {
     polylineBufferDistance,
     polygonBufferDistance,
   ]);
+
+  // Cancel active AOI drawing on Escape key while keeping existing AOIs visible
+  useEffect(() => {
+    if (!activeTool) return;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (drawInteractionRef.current) {
+          drawInteractionRef.current.abortDrawing();
+        }
+        setActiveTool(null);
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [activeTool, setActiveTool]);
 
   // Enable corner vertex editing on any existing AOI shape by clicking/dragging its corners.
   // Active whenever no draw tool is selected, so a user can edit an AOI right after drawing it,
@@ -1324,7 +1327,7 @@ export default function MapView() {
         } catch { }
       }
       productAbortControllersRef.current.clear();
-      for (const [id, layer] of productLayersRef.current.entries()) {
+      for (const layer of productLayersRef.current.values()) {
         try {
           const source = (layer as any).getSource?.();
           if (source?.clear) source.clear();
@@ -1351,7 +1354,7 @@ export default function MapView() {
     });
 
     // Helper: Clip layer to target geometry using OpenLayers postrender
-    const applyClippingToLayer = (layer: BaseLayer, clipGeom: any) => {
+    const applyClippingToLayer = (layer: Layer, clipGeom: any) => {
       if (!clipGeom) return;
       const clipFeature = new Feature(clipGeom);
 
@@ -1867,7 +1870,7 @@ export default function MapView() {
               mutate: false,
             });
           }
-        } catch {}
+        } catch { }
 
         const intersection = turf.intersect(turf.featureCollection([geomForHover, productGeo] as any));
         const geomToRender = intersection?.geometry || hoveredProduct.geometry;
@@ -2106,11 +2109,12 @@ export default function MapView() {
       try {
         const geojsonFormat = new GeoJSON();
         const feature = geojsonFormat.readFeature(selectedLayer.geojson);
-        const geometry = feature.getGeometry();
+        const singleFeature = Array.isArray(feature) ? feature[0] : feature;
+        const geometry = singleFeature?.getGeometry();
         if (geometry) {
           const map = mapInstance.current;
           const area = selectedLayer.area ?? (getArea(geometry, { projection: "EPSG:4326" }) / 1000000);
-          map.getView().fit(geometry, getAoiFitOptions(area));
+          map.getView().fit(geometry.getExtent(), getAoiFitOptions(area));
         }
       } catch (err) {
         console.error("Failed to zoom to selected AOI:", err);

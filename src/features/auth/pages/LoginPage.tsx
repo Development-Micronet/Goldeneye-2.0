@@ -1,12 +1,13 @@
 import { Link, useNavigate } from "react-router-dom";
 import { toast } from "react-toastify";
 import React, { useEffect, useState } from "react";
-import { loginVideo, logoImg } from "../../../assets";
+// import { loginVideo, logoImg } from "../../../assets";
 import { useAuthStore } from "../../../store/useAuthStore";
 import { useLoginMutation } from "../api/login";
 import { Captcha } from "../components/Captcha";
 import { forgotPassword } from "../api/forgotPassword";
-
+import loginVideo from "../../../assets/video/loginpagevideo.mp4";
+import logoImg from "../../../assets/logo/goldeneyeLogo.svg";
 const safeBtoa = (str: string) => {
   try {
     return btoa(unescape(encodeURIComponent(str)));
@@ -210,6 +211,7 @@ export const LoginPage: React.FC = () => {
           loop
           muted
           playsInline
+          preload="metadata"
           className="absolute inset-0 h-full w-full object-cover opacity-80"
         />
       </div>

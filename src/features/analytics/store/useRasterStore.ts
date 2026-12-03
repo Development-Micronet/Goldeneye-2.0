@@ -82,6 +82,8 @@ export interface RasterLayer {
   /** Original GeoTIFF extent */
   aoi?: number[];
 
+  aoiGeometry?: GeoJSON.Polygon | GeoJSON.MultiPolygon; // <-- Add this
+
   /** GeoTIFF CRS */
   projection?: string;
 

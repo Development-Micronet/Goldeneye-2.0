@@ -143,15 +143,15 @@ export function buildGeoTIFFBuffer(
   if (!ctx) throw new Error("Could not acquire 2D canvas context");
 
   const imageData = ctx.getImageData(0, 0, width, height);
-  const rgba = imageData.data;
 
+  const rgba = new Uint8Array(imageData.data);
   // Convert RGBA to RGB interleaved (3 samples per pixel)
-  const rgb = new Uint8Array(width * height * 3);
-  for (let i = 0; i < width * height; i++) {
-    rgb[i * 3] = rgba[i * 4]; // Red
-    rgb[i * 3 + 1] = rgba[i * 4 + 1]; // Green
-    rgb[i * 3 + 2] = rgba[i * 4 + 2]; // Blue
-  }
+  // const rgb = new Uint8Array(width * height * 3);
+  // for (let i = 0; i < width * height; i++) {
+  //   rgb[i * 3] = rgba[i * 4]; // Red
+  //   rgb[i * 3 + 1] = rgba[i * 4 + 1]; // Green
+  //   rgb[i * 3 + 2] = rgba[i * 4 + 2]; // Blue
+  // }
 
   // Scale in degrees per pixel
   const lonSpan = Math.abs(bbox[2] - bbox[0]);
@@ -162,8 +162,9 @@ export function buildGeoTIFFBuffer(
   const metadata: GeoTIFF.GeotiffWriterMetadata = {
     width,
     height,
-    SamplesPerPixel: 3,
-    BitsPerSample: [8, 8, 8],
+    SamplesPerPixel: 4,
+    BitsPerSample: [8, 8, 8, 8],
+    ExtraSamples: [2], // Unassociated alpha
     PhotometricInterpretation: 2, // RGB
     PlanarConfiguration: 1, // Interleaved
     ModelPixelScale: [pixelScaleX, pixelScaleY, 0],
@@ -173,7 +174,7 @@ export function buildGeoTIFFBuffer(
     GTRasterTypeGeoKey: 1, // RasterPixelIsArea
   };
 
-  return GeoTIFF.writeArrayBuffer(rgb, metadata);
+  return GeoTIFF.writeArrayBuffer(rgba, metadata);
 }
 
 /**
@@ -202,6 +203,7 @@ export async function addGeoTIFFToAnalyticsStore(
   buffer: ArrayBuffer,
   bbox: [number, number, number, number],
   name: string,
+  aoiGeometry?: GeoJSON.Polygon | GeoJSON.MultiPolygon,
 ): Promise<void> {
   const filename = name.endsWith(".tif") ? name : `${name}.tif`;
   const file = new File([buffer], filename, { type: "image/tiff" });
@@ -235,6 +237,7 @@ export async function addGeoTIFFToAnalyticsStore(
     visible: true,
     opacity: 1,
     operations: [],
+    aoiGeometry,
   });
 
   useAnalyticsRasterStore.getState().setFitRasterId(id);
@@ -389,7 +392,11 @@ export async function exportGeoTIFFFromMapLibreFeature(
       });
       return false;
     }
-
+    const prevPitch = map.getPitch();
+    const prevBearing = map.getBearing();
+    if (prevPitch !== 0 || prevBearing !== 0) {
+      map.jumpTo({ pitch: 0, bearing: 0 });
+    }
     // Capture the map frame properly using triggerRepaint + render event
     const fullCanvas = await captureMapLibreCanvas(map);
 
@@ -398,6 +405,7 @@ export async function exportGeoTIFFFromMapLibreFeature(
     const p2 = map.project([maxLon, minLat]); // bottom-right
 
     let aoiCanvas: HTMLCanvasElement = fullCanvas;
+
 
     if (p1 && p2) {
       // The MapLibre project() returns CSS pixel coords.
@@ -425,6 +433,18 @@ export async function exportGeoTIFFFromMapLibreFeature(
         const cropCtx = croppedCanvas.getContext("2d");
 
         if (cropCtx) {
+          if (feature?.geometry?.type === "Polygon" && feature.geometry.coordinates?.[0]) {
+            cropCtx.beginPath();
+            feature.geometry.coordinates[0].forEach(([lon, lat]: [number, number], idx: number) => {
+              const pt = map.project([lon, lat]);
+              const px = pt.x * scaleX - clampedX;
+              const py = pt.y * scaleY - clampedY;
+              if (idx === 0) cropCtx.moveTo(px, py);
+              else cropCtx.lineTo(px, py);
+            });
+            cropCtx.closePath();
+            cropCtx.clip();
+          }
           cropCtx.drawImage(
             fullCanvas,
             clampedX,
@@ -440,13 +460,16 @@ export async function exportGeoTIFFFromMapLibreFeature(
         }
       }
     }
-
+    if (prevPitch !== 0 || prevBearing !== 0) {
+      map.jumpTo({ pitch: prevPitch, bearing: prevBearing });
+    }
     const tiffBuffer = buildGeoTIFFBuffer(aoiCanvas, bbox);
     const cleanLabel = labelName.replace(/[^a-zA-Z0-9_-]/g, "_");
+
     const filename = `${cleanLabel}_${Date.now()}.tif`;
 
     downloadGeoTIFFFile(tiffBuffer, filename);
-    await addGeoTIFFToAnalyticsStore(tiffBuffer, bbox, filename);
+    await addGeoTIFFToAnalyticsStore(tiffBuffer, bbox, filename, feature?.geometry);
 
     toast.update(toastId, {
       render: `GeoTIFF exported and added to Raster layers (${filename})`,
