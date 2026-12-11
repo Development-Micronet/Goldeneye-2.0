@@ -1,33 +1,47 @@
-// import { defineConfig } from "vite";
-// import react from "@vitejs/plugin-react";
 // import tailwindcss from "@tailwindcss/vite";
-// // https://vite.dev/config/
+// import { defineConfig } from "vite";
+// import { configDefaults } from "vitest/config";
+// import react from "@vitejs/plugin-react";
+
 // export default defineConfig({
 //   plugins: [react(), tailwindcss()],
+//   optimizeDeps: {
+//     exclude: ["maplibre-gl"],
+//   },
 //   server: {
 //     host: true,
 //     port: 5174,
+//     allowedHosts: ["goldeneye.ind.in", "www.goldeneye.ind.in"],
 //   },
-//    test: {
+
+//   test: {
 //     environment: "jsdom",
 //     globals: true,
 //     setupFiles: "./src/test/setup.ts",
-//   }
+//     reporters: ["default", "html"],
+//     exclude: [...configDefaults.exclude],
+//   },
 // });
+
+
 import tailwindcss from "@tailwindcss/vite";
-import { defineConfig } from "vite";
-import { configDefaults } from "vitest/config";
+import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+
   optimizeDeps: {
     exclude: ["maplibre-gl"],
   },
+
   server: {
     host: true,
     port: 5174,
-    allowedHosts: ["goldeneye.ind.in", "www.goldeneye.ind.in"],
+    allowedHosts: [
+      "goldeneye.ind.in",
+      "www.goldeneye.ind.in",
+    ],
   },
 
   test: {
@@ -35,7 +49,11 @@ export default defineConfig({
     globals: true,
     setupFiles: "./src/test/setup.ts",
     reporters: ["default", "html"],
-    exclude: [...configDefaults.exclude],
+    exclude: [
+      "/node_modules/",
+      "/dist/",
+      "/cypress/",
+      "/.{idea,git,cache,output,temp}/",
+    ],
   },
 });
-                 
