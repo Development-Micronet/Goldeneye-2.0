@@ -1056,23 +1056,9 @@ export const OrbitographyMenu: React.FC = () => {
       ====================================================== */}
 
       {isSearching && results.length === 0 && (
-        <div className="flex-1 space-y-3 overflow-y-auto p-4">
-          {[...Array(5)].map((_, i) => (
-            <div
-              key={i}
-              className="flex animate-pulse items-center justify-between rounded-lg border border-gray-100 bg-gray-50/50 p-2.5"
-            >
-              <div className="flex w-full items-center gap-4">
-                <div className="h-5 w-5 rounded bg-gray-200" />
-
-                <div className="h-5 w-16 rounded bg-gray-200" />
-
-                <div className="h-4 w-20 rounded bg-gray-200" />
-
-                <div className="h-4 flex-1 rounded bg-gray-200" />
-              </div>
-            </div>
-          ))}
+        <div className="flex flex-1 flex-col items-center justify-center gap-2 p-4">
+          <Loader2 className="h-8 w-8 animate-spin text-[#106070]" />
+          <span className="text-xs font-semibold text-gray-600">Loading orbits...</span>
         </div>
       )}
 
