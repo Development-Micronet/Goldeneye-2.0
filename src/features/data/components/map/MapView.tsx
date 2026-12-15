@@ -34,7 +34,6 @@ import "ol/ol.css";
 import ImageStatic from "ol/source/ImageStatic";
 import ImageWMS from "ol/source/ImageWMS";
 import OSM from "ol/source/OSM";
-import TileWMS from "ol/source/TileWMS";
 import WMTS, { optionsFromCapabilities } from "ol/source/WMTS";
 import WMTSCapabilities from "ol/format/WMTSCapabilities";
 import VectorSource from "ol/source/Vector";
@@ -291,20 +290,48 @@ export default function MapView() {
       properties: { label: "Base Layer" },
       source: new OSM(),
     });
+  
+    // Inline SLD renders the India boundary with a transparent interior and blue outline.
+    // Omitting LAYERS lets GeoServer apply this UserStyle instead of its default grey polygon style.
+    const indiaBoundarySld =
+  '<StyledLayerDescriptor version="1.0.0" xmlns="http://www.opengis.net/sld">' +
+  "<NamedLayer>" +
+  "<Name>indialayer:india_India_Country_Boundary</Name>" +
+  "<UserStyle>" +
+  "<IsDefault>1</IsDefault>" +
+  "<FeatureTypeStyle><Rule><PolygonSymbolizer>" +
+
+  // Blue boundary
+  '<Stroke>' +
+  '<CssParameter name="stroke">#0000FF</CssParameter>' +
+  '<CssParameter name="stroke-width">1</CssParameter>' +
+  "</Stroke>" +
+
+  // No polygon fill
+  '<Fill>' +
+  '<CssParameter name="fill">#FFFFFF</CssParameter>' +
+  '<CssParameter name="fill-opacity">0</CssParameter>' +
+  "</Fill>" +
+
+  "</PolygonSymbolizer></Rule></FeatureTypeStyle>" +
+  "</UserStyle>" +
+  "</NamedLayer>" +
+  "</StyledLayerDescriptor>";
     // WMS Layer: India Shapefile Boundary
-    const wmsLayer = new TileLayer({
+    const wmsLayer = new ImageLayer({
       properties: { label: "India Shapefile WMS Layer" },
-      source: new TileWMS({
+      source: new ImageWMS({
         url:
           import.meta.env.VITE_GEOSERVER_WMS_URL ||
           "https://geoserver.goldeneye.net.in/geoserver/indialayer/wms",
         params: {
-          LAYERS: "indialayer:india_India_Country_Boundary",
-          TILED: true,
-          FORMAT: "image/png",
-          VERSION: "1.1.1",
-          SRS: "EPSG:4326",
+  FORMAT: "image/png",
+  TRANSPARENT: true,
+  VERSION: "1.1.1",
+  SRS: "EPSG:4326",
+  SLD_BODY: indiaBoundarySld,
         },
+        ratio: 1,
         crossOrigin: "anonymous",
         serverType: "geoserver",
         attributions: "India Shapefile WMS Layer",
