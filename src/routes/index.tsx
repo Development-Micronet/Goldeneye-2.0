@@ -35,17 +35,11 @@ interface ProtectedRouteProps {
 
 const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children }) => {
   const token = useAuthStore((state) => state.accessToken);
-  const user = useAuthStore((state) => state.user);
   if (!token) {
     // Redirect to login if user isn't authenticated
     return <Navigate to="/login" replace />;
   }
 
-  // return <>{children}</>;
-  // If password reset is forced, block them from normal pages and redirect to reset page
-  if (user?.must_reset_password) {
-    return <Navigate to="/force-reset-password" replace />;
-  }
   return <>{children}</>;
 };
 // Route guard for the Force Reset Password page

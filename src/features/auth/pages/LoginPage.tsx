@@ -33,13 +33,9 @@ export const LoginPage: React.FC = () => {
   // Redirect if already logged in
   useEffect(() => {
     if (token) {
-      if (user?.must_reset_password) {
-        navigate("/force-reset-password");
-      } else {
-        navigate("/data");
-      }
+      navigate("/data", { replace: true });
     }
-  }, [token, user, navigate]);
+  }, [token, navigate]);
 
   // Form states
   const [username, setUsername] = useState("");
@@ -171,11 +167,7 @@ export const LoginPage: React.FC = () => {
             isLoading: false,
             autoClose: 3000,
           });
-          if (user.must_reset_password) {
-            navigate("/force-reset-password");
-          } else {
-            navigate("/data");
-          }
+          navigate("/data", { replace: true });
         },
         onError: (err) => {
           const apiError =
