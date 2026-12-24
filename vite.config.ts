@@ -48,4 +48,13 @@ export default defineConfig({
       "www.goldeneye.ind.in",
     ],
   },
+
+  preview: {
+    host: true,
+    port: 5174,
+    allowedHosts: [
+      "goldeneye.ind.in",
+      "www.goldeneye.ind.in",
+    ],
+  },
 });
