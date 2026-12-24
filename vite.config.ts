@@ -27,9 +27,25 @@
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { viteStaticCopy } from "vite-plugin-static-copy";
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    viteStaticCopy({
+      targets: [
+        {
+          src: [
+            "node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs",
+            "node_modules/maplibre-gl/dist/maplibre-gl-shared.mjs",
+          ],
+          dest: "maplibre",
+          rename: { stripBase: true },
+        },
+      ],
+    }),
+  ],
 
   optimizeDeps: {
     exclude: [

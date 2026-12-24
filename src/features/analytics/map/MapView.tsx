@@ -20,6 +20,10 @@ import { useRasterStore } from "../store/useRasterStore";
 
 const STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
 
+// Point MapLibre GL v6 to the statically copied ES module worker so it
+// resolves reliably in production builds (avoiding broken blob: relative paths)
+maplibregl.setWorkerUrl("/maplibre/maplibre-gl-worker.mjs");
+
 const isWebGLSupported = (): boolean => {
   try {
     const canvas = document.createElement("canvas");
