@@ -32,7 +32,12 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
 
   optimizeDeps: {
-    exclude: ["maplibre-gl"],
+    exclude: [
+      "maplibre-gl",
+      "@tailwindcss/vite",
+      "@tailwindcss/oxide",
+      "lightningcss",
+    ],
   },
 
   server: {

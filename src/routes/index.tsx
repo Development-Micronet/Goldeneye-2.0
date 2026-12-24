@@ -1,34 +1,19 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
-import React, { Suspense, lazy } from "react";
+import React from "react";
 import { LoginPage } from "../features/auth/pages/LoginPage";
 import { RegisterCompanyPage } from "../features/auth/pages/RegisterCompanyPage";
 import { ResetPasswordPage } from "../features/auth/pages/ResetPasswordPage";
-// import { DashboardPage } from "../features/dashboard/pages/DashboardPage";
-// import { DataPage } from "../features/data/pages/DataPage";
-// import { ManagePage } from "../features/manage/pages/ManagePage";
-// import { QuotationPage } from "../features/quotation/pages/QuotationPage";
-// import Addtech from "../features/quotation/components/Addtech";
+import { DashboardPage } from "../features/dashboard/pages/DashboardPage";
+import { DataPage } from "../features/data/pages/DataPage";
+import { ManagePage } from "../features/manage/pages/ManagePage";
+import { QuotationPage } from "../features/quotation/pages/QuotationPage";
+import Addtech from "../features/quotation/components/Addtech";
+import MainLayout from "../layouts/MainLayout";
 import { useAuthStore } from "../store/useAuthStore";
 import { ForceResetPasswordPage } from "../features/auth/pages/ForceResetPasswordPage";
-// import MapLayout from "../features/analytics/map/MapLayout";
+import MapLayout from "../features/analytics/map/MapLayout";
 import { useMyPlan } from "../features/manage/hooks/usePlans";
 import { isArchiveAndGeo3dOnlyUser, useAllowedServices } from "../utils/userAccessPermissions";
-import { PageLoader } from "./Pageloader";
-const MainLayout = lazy(() => import("../layouts/MainLayout"));
-const Addtech = lazy(() => import("../features/quotation/components/Addtech"));
-const MapLayout = lazy(() => import("../features/analytics/map/MapLayout"));
-const DashboardPage = lazy(() =>
-  import("../features/dashboard/pages/DashboardPage").then((m) => ({ default: m.DashboardPage }))
-);
-const DataPage = lazy(() =>
-  import("../features/data/pages/DataPage").then((m) => ({ default: m.DataPage }))
-);
-const ManagePage = lazy(() =>
-  import("../features/manage/pages/ManagePage").then((m) => ({ default: m.ManagePage }))
-);
-const QuotationPage = lazy(() =>
-  import("../features/quotation/pages/QuotationPage").then((m) => ({ default: m.QuotationPage }))
-);
 interface ProtectedRouteProps {
   children: React.ReactNode;
 }
@@ -118,8 +103,7 @@ export const AppRoutes: React.FC = () => {
 
   return (
     <BrowserRouter>
-      <Suspense fallback={<PageLoader />}>
-        <Routes>
+      <Routes>
           {/* Public Routes */}
           <Route path="/login" element={<LoginPage />} />
           <Route path="/register-company" element={<RegisterCompanyPage />} />
@@ -189,8 +173,7 @@ export const AppRoutes: React.FC = () => {
 
           {/* Default fallback route redirecting to login */}
           <Route path="*" element={<Navigate to="/login" replace />} />
-        </Routes>
-      </Suspense>
+      </Routes>
     </BrowserRouter>
   );
 };
