@@ -1,0 +1,67 @@
+Yes, some cases are missing. I tested the quotation flow in Chrome with sample data and found 18 problems. I only checked; I did not change any code.
+
+Fix first: wrong money or wrong data
+#	Problem	What happens
+1	Discount total is wrong	For ₹1,000 with 10% discount, the PDF shows ₹1,062 but ₹1,080 is saved and shown in the list.
+2	PDF downloaded from the list is incomplete	The date shows "undefined". The discount, street address and technical images are missing.
+3	Changing the state keeps the old GST	On Update, changing Maharashtra to Karnataka still shows CGST + SGST. On Create, rows made with Add Item have the same problem: ₹2,540 was saved instead of ₹2,360.
+4	Area typing	For archival products, typing 100 becomes 2500, because the first "1" jumps to 25.
+5	GST 0% is ignored on Create	The PDF shows ₹1,000 but ₹1,180 is saved.
+6	Address Line 2 is never saved	It shows in the preview, but is not sent on Create or Update.
+7	Double click on Update	The button is not locked, so the update is sent twice.
+8	Old picture in a new quotation	After a browser refresh, the form is empty but the old map screenshot stays. It can go into another client's quotation.
+9	Security	Code typed in the company name runs when the preview opens. A user could use this against an admin who previews the quotation.
+Missing checks
+Create accepts a product with no name, no area and price 0, so the total is ₹0.
+Create accepts a wrong email, and an empty Address Line 1 and State, even though both have a red star.
+Update can be saved with 0 products.
+Update ticks KML, HTML and JPG every time. A quotation saved with only KML changes to all three.
+Smaller problems
+After a delete, the message says "Quotation verified successfully!".
+Bulk Verify also sends quotations that are already verified. The Unverify button uses the same request, so it will probably unverify them. Please check this with your backend.
+On a phone, the list has no Preview or Verify button.
+On a phone, the address boxes are too narrow and their labels overlap.
+Refreshing the browser clears an unsaved quotation.
+Working well
+If the server gives an error on submit, the form stays filled.
+Cancel, going back to the same section, Continue Quotation and Clear form work.
+Country, state and city work, also when the API is down.
+Check with your backend
+Does it save acquisition_mode (Mono / Stereo)?
+If two users create a quotation at the same time, do they get different quote numbers? The page asks for the number when the form opens, so both can get the same one.
+Your latest changes are already committed and pushed to development.
+
+I suggest fixing 1 to 9 first, because they affect the amount, the client's PDF or security. Do you want me to fix problems 1 to 9 in the quotation pages now?
+
+
+
+You: does ti high level error or i can handle this later ??
+6:09 PM
+
+does ti high level error or i can handle this later ??
+6:10 PM
+Some are high level. Don't leave these 5 for later if clients already get these quotations:
+
+Problem	Why it can't wait
+1. Discount total	The saved total and the client's PDF show different amounts.
+2. PDF from the list	The client gets a PDF with date "undefined" and no discount.
+3. Old GST after state change	The client gets the wrong tax.
+4. Area 100 becomes 2500	The price becomes 25 times higher if nobody notices.
+9. Security	A user can run code in an admin's browser. This is most serious if people outside your team have logins.
+Fix soon, in the next few days:
+
+5: GST 0% is ignored. This is urgent only if you make quotations with 0% GST.
+6: Address Line 2 is not saved.
+7: Double click sends the update twice.
+8: An old picture can go into another client's quotation. Until it is fixed, check the Images section before you submit.
+Can wait: 10 to 18. These are missing checks, wrong messages and phone view. The one to be careful with is 15: until you check it with your backend, don't use Bulk Verify on quotations that are already verified.
+
+Until these are fixed:
+
+Don't use discount.
+After changing the state, check the GST in the preview.
+Check the area before you submit.
+Download the PDF from the Preview step in Create or Update, not from the list.
+If the app is not live yet, nothing is an emergency, but fix 1 to 9 before it goes live.
+
+Do you want me to fix problems 1, 2, 3, 4 and 9 in the quotation pages now?

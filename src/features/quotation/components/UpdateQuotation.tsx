@@ -526,9 +526,9 @@ const UpdateQuotation = ({ onClear }: { onClear: () => void }) => {
         (acc, idx) => acc + (parseFloat(description[idx]?.amount) || 0),
         0,
       );
-      const gst = (baseTotal * (c + s + ig)) / 100;
-      const disc = discountEnabled ? (baseTotal * discountPct) / 100 : 0;
-      return sum + baseTotal + gst - disc;
+      // GST is on the amount after discount, the same as in the PDF
+      const afterDisc = baseTotal - (discountEnabled ? (baseTotal * discountPct) / 100 : 0);
+      return sum + afterDisc + (afterDisc * (c + s + ig)) / 100;
     }, 0);
   })();
 

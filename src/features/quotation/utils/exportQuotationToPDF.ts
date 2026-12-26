@@ -1,6 +1,7 @@
 import { buildPreviewHTML } from "../assets/preview/Preview";
 import { toast } from "react-toastify";
 import { downloadAsPDF } from "../hooks/Usepdfdownload";
+import { fetchTechspecImages } from "./techspecImages";
 
 interface FileResource {
   url: string;
@@ -29,10 +30,11 @@ export interface QuotationData {
   payment?: string;
   purchase_order?: string;
   validity?: string;
-  description?: unknown[];
+  description?: any[];
   cgst?: number;
   sgst?: number;
   igst?: number;
+  discount?: number | string;
   products?: unknown[];
   terms_and_specifications?: unknown[];
   metadata?: Record<string, unknown>;
@@ -41,6 +43,12 @@ export interface QuotationData {
   city?: string;
   country?: string;
   street?: string;
+  address_line_1?: string;
+  address_line_2?: string;
+  from_company_email?: string;
+  from_company_address?: string;
+  receiver_company_authorized_person?: string;
+  receiver_company_email?: string;
   postal_code?: string;
   verified?: boolean;
 }
@@ -121,22 +129,34 @@ export async function exportQuotationToPDF(quotationData: QuotationData): Promis
 
     extraImages.sort((a, b) => a.order - b.order);
 
+    // The same data as the preview in the list, so both show the same quotation
+    const items = Array.isArray(q.description) ? q.description : [];
+    const techspecimage: any = await fetchTechspecImages(items.map((item) => item.item));
+
     const html = buildPreviewHTML({
       quote_no: q.quote_no,
-      reference_no: q.reference_no,
-      reference_date: q.reference_date ?? q.date,
+      reference_no: q.reference_no ?? "",
+      reference_date: q.reference_date ?? q.date ?? "",
+      date: q.date ?? "",
       to_company: q.to_company,
       authorized_name: q.authorized_name,
+      receiver_company_authorized_person: q.receiver_company_authorized_person ?? "",
+      receiver_company_email: q.receiver_company_email ?? "",
       from_company: q.from_company,
+      from_company_email: q.from_company_email ?? "",
+      from_company_address: q.from_company_address ?? "",
       delivery: q.delivery,
       incoterms: q.incoterms,
       payment: q.payment,
       purchase_order: q.purchase_order,
       validity: q.validity,
-      items: Array.isArray(q.description) ? q.description : [],
+      items,
+      techspecimage,
       cgst_pct: q.cgst ?? 0,
       sgst_pct: q.sgst ?? 0,
       igst_pct: q.igst ?? 0,
+      discountPct: Number(q.discount) || 0,
+      discountEnabled: Number(q.discount) > 0,
       products: q.products ?? [],
       terms_and_specifications: q.terms_and_specifications ?? [],
       metadata: q.metadata ?? {},
@@ -144,7 +164,8 @@ export async function exportQuotationToPDF(quotationData: QuotationData): Promis
       state: q.state,
       city: q.city,
       country: q.country,
-      street: q.street,
+      address_line_1: q.address_line_1 ?? q.street ?? "",
+      address_line_2: q.address_line_2 ?? "",
       postal_code: q.postal_code,
       verified: q.verified,
     });
