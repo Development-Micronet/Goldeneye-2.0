@@ -219,7 +219,10 @@ export function groupItems(items) {
   const indexMap = {};
 
   items.forEach((item) => {
-    const techSpecs = buildTechSpecs(item.item, item.geometricprocessing, item.spectralbands);
+    // The item's own specs, so products with a different swath do not share one table
+    const techSpecs = item.techSpecs?.length
+      ? item.techSpecs
+      : buildTechSpecs(item.item, item.geometricprocessing, item.spectralbands);
 
     // Group key = original fields + every single techSpec value
     const key = [
@@ -725,49 +728,36 @@ export function buildPreviewHTML({
 
     if (files.length === 0) return "";
 
-    const styleMap: Record<
-      string,
-      { bg: string; border: string; color: string; badgeBg: string; label: string }
-    > = {
-      kml: { bg: "#f0fdf4", border: "#86efac", color: "#15803d", badgeBg: "#dcfce7", label: "KML" },
-      html: {
-        bg: "#eff6ff",
-        border: "#93c5fd",
-        color: "#1d4ed8",
-        badgeBg: "#dbeafe",
-        label: "HTML",
-      },
-      jpg: {
-        bg: "#faf5ff",
-        border: "#d8b4fe",
-        color: "#6b21a8",
-        badgeBg: "#f3e8ff",
-        label: "IMAGE",
-      },
+    const styleMap: Record<string, { bg: string; color: string; label: string }> = {
+      kml: { bg: "#dcfce7", color: "#15803d", label: "KML" },
+      html: { bg: "#dbeafe", color: "#1d4ed8", label: "HTML" },
+      jpg: { bg: "#f3e8ff", color: "#6b21a8", label: "IMAGE" },
     };
 
+    const line = "1px solid #d9e0ea";
     const fileItems = files
       .map((f) => {
         const st = styleMap[f.fileType] || styleMap.kml;
         const action = f.url
-          ? `<a href="${f.url}" download="${f.name}" target="_blank" style="margin-left:auto;background:${st.color};color:#ffffff;font-size:8.5px;font-weight:700;padding:3px 10px;border-radius:4px;text-decoration:none;display:inline-flex;align-items:center;gap:3px;box-shadow:0 1px 2px rgba(0,0,0,0.1);">↓ Download ${st.label}</a>`
-          : `<span style="margin-left:auto;font-size:8px;color:#64748b;font-style:italic;">(Attached)</span>`;
+          ? `<a href="${f.url}" download="${f.name}" target="_blank" style="display:inline-block;color:${pal.primary};border:1px solid ${pal.primary};border-radius:4px;padding:3px 12px;font-size:9px;font-weight:700;text-decoration:none;">Download</a>`
+          : `<span style="font-size:9px;color:#64748b;">Attached</span>`;
 
         return `
-      <div style="display:flex;align-items:center;gap:6px;background:${st.bg};border:1px solid ${st.border};border-radius:4px;padding:5px 8px;margin-top:4px;">
-        <span style="background:${st.badgeBg};color:${st.color};font-size:8px;font-weight:800;padding:1.5px 6px;border-radius:3px;letter-spacing:0.5px;display:inline-flex;align-items:center;gap:2px;">📎 ${st.label}</span>
-        <span style="font-size:9px;font-weight:600;color:#1e293b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:280px;" title="${f.name}">${f.name}</span>
-        ${action}
-      </div>`;
+        <tr>
+          <td style="width:64px;padding:6px 0 6px 10px;border-top:${line};">
+            <span style="display:inline-block;width:44px;text-align:center;background:${st.bg};color:${st.color};font-size:8.5px;font-weight:700;padding:3px 0;border-radius:3px;">${st.label}</span>
+          </td>
+          <td style="padding:6px 8px;border-top:${line};font-size:10px;color:#1e293b;word-break:break-all;">${f.name}</td>
+          <td style="width:100px;padding:6px 10px 6px 0;border-top:${line};text-align:right;">${action}</td>
+        </tr>`;
       })
       .join("");
 
     return `
-    <div style="margin-top:8px;padding:8px 10px;background:#f8fafc;border:1px solid ${pal.borderColor};border-radius:6px;width:100%;box-sizing:border-box;">
-      <div style="font-size:9.5px;font-weight:700;color:${pal.primary};text-transform:uppercase;letter-spacing:0.5px;margin-bottom:4px;">
-        Imported Supporting Files (${files.length})
-      </div>
-      ${fileItems}
+    <div style="margin-top:12px;border:${line};border-radius:6px;overflow:hidden;">
+      <div style="background:${pal.primaryLight};color:${pal.labelText};font-size:10px;font-weight:700;padding:6px 10px;">Supporting Files (${files.length})</div>
+      <table style="width:100%;border-collapse:collapse;table-layout:fixed;">${fileItems}
+      </table>
     </div>`;
   };
 
@@ -783,7 +773,7 @@ export function buildPreviewHTML({
           <div style="padding:8px 0;display:flex;flex-direction:column;align-items:center;">
             <img src="${imgSrc}" alt="${img.caption || `Image ${idx + 1}`}" style="width:100%;height:460px;object-fit:contain;display:block;border:1px solid ${pal.borderColor};border-radius:4px;" />
           </div>
-          ${img.caption ? `<div style="margin-top:5px;font-size:10px;font-weight:600;color:${pal.primary};text-align:center;padding:4px 8px;background:#f0f7ff;border:1px solid ${pal.borderColor};border-radius:3px;">${img.caption}</div>` : ""}
+          ${img.caption ? `<div style="font-size:11px;font-weight:600;color:${pal.labelText};text-align:center;padding:2px 8px;">${img.caption}</div>` : ""}
           ${supportingFilesBlock}
           <div class="page-footer">${footerImgHTML}</div>
         </div>`;

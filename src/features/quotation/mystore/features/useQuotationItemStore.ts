@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { buildTechSpecs } from "../../utils/Buildtechnicalspecification";
+import { buildTechSpecs, isSwathSpec, renameSwath } from "../../utils/Buildtechnicalspecification";
 
 const calculateAmount = (area: any, price: any) =>
   (parseFloat(area) || 0) * (parseFloat(price) || 0);
@@ -17,6 +17,8 @@ export interface QuotationItem {
   spectralbands?: string;
   task_type?: string;
   techSpecs?: any[];
+  /** Only on rows added from Archive Search: the key of that product in the list. */
+  archiveKey?: string;
   [key: string]: any;
 }
 
@@ -26,6 +28,14 @@ interface QuotationItemStore {
   updateQuotationItem: (payload: { index: number; field: string; value: any }) => void;
   removeQuotationItem: (index: number) => void;
   setQuotationItems: (items: QuotationItem[]) => void;
+  /**
+   * Makes the quotation match the archive list: adds the selected products that are not in it yet
+   * and removes the ones that were unselected. All other rows stay as they are.
+   */
+  syncArchiveItems: (
+    selected: QuotationItem[],
+    unselectedKeys: string[],
+  ) => { added: number; removed: number };
   resetQuotationItems: () => void;
   addTechSpec: (payload: { index: number }) => void;
   updateTechSpec: (payload: { index: number; specIndex: number; value: any }) => void;
@@ -33,7 +43,7 @@ interface QuotationItemStore {
   setTechSpecs: (payload: { index: number; specs: any[] }) => void;
 }
 
-export const useQuotationItemStore = create<QuotationItemStore>((set) => ({
+export const useQuotationItemStore = create<QuotationItemStore>((set, get) => ({
   quotationItem: [],
 
   addQuotationItem: (newItemPayload) =>
@@ -74,11 +84,16 @@ export const useQuotationItemStore = create<QuotationItemStore>((set) => ({
         updatedItem.amount = calculateAmount(updatedItem.area, updatedItem.price);
       }
       if (field === "geometricprocessing" || field === "spectralbands" || field === "task_type") {
+        // Keep the swath the user has now, e.g. "Standard"
+        const swath = updatedItem.techSpecs?.find(isSwathSpec);
         updatedItem.techSpecs = buildTechSpecs(
           updatedItem.item,
           updatedItem.geometricprocessing,
           updatedItem.spectralbands,
-        );
+        ).map((spec) => (swath && isSwathSpec(spec) ? swath : spec));
+      }
+      if (field === "item") {
+        updatedItem.techSpecs = renameSwath(updatedItem.techSpecs, updatedList[index].item, value);
       }
 
       updatedList[index] = updatedItem;
@@ -97,6 +112,21 @@ export const useQuotationItemStore = create<QuotationItemStore>((set) => ({
         techSpecs: buildTechSpecs(item.item || ""),
       })),
     })),
+
+  syncArchiveItems: (selected, unselectedKeys) => {
+    const before = get().quotationItem;
+    const selectedKeys = new Set(selected.map((item) => item.archiveKey));
+    const kept = before.filter(
+      (row) => selectedKeys.has(row.archiveKey) || !unselectedKeys.includes(row.archiveKey ?? ""),
+    );
+    const keptKeys = new Set(kept.map((row) => row.archiveKey));
+    const added = selected
+      .filter((item) => !item.archiveKey || !keptKeys.has(item.archiveKey))
+      .map((item) => ({ ...item, techSpecs: buildTechSpecs(item.item || "") }));
+
+    set({ quotationItem: [...kept, ...added] });
+    return { added: added.length, removed: before.length - kept.length };
+  },
 
   resetQuotationItems: () => set({ quotationItem: [] }),
 

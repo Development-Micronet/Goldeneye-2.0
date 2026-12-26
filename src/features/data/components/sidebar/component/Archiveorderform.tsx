@@ -417,7 +417,7 @@ export const ArchiveOrderForm: React.FC<ArchiveOrderFormProps> = ({
                         <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
                             <Detail
                                 label="Incidence angle"
-                                value={product.incidenceAngle != null ? `${product.incidenceAngle}°` : undefined}
+                                value={product.incidenceAngle != null ? `${Number(Number(product.incidenceAngle).toFixed(2))}°` : undefined}
                             />
                             <Detail
                                 label="DEM Reference"

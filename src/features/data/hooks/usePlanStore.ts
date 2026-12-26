@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { createJSONStorage, persist } from "zustand/middleware";
 
 export interface ActivePlan {
   plan_id: number;
@@ -20,16 +21,24 @@ interface PlanStore {
   clearPlan: () => void;
 }
 
-export const usePlanStore = create<PlanStore>((set) => ({
-  plan: null,
-
-  setPlan: (plan) =>
-    set({
-      plan,
-    }),
-
-  clearPlan: () =>
-    set({
+export const usePlanStore = create<PlanStore>()(
+  persist(
+    (set) => ({
       plan: null,
+
+      setPlan: (plan) =>
+        set({
+          plan,
+        }),
+
+      clearPlan: () =>
+        set({
+          plan: null,
+        }),
     }),
-}));
+    {
+      name: "plan-storage",
+      storage: createJSONStorage(() => sessionStorage),
+    },
+  ),
+);

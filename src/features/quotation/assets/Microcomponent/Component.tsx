@@ -32,10 +32,10 @@ export function Field({ label, required, hint, error, children, className = "" }
   return (
     <div className={`flex flex-col gap-1.5 ${className}`}>
       <div className="group relative inline-block">
-        <label className="flex cursor-pointer items-center gap-1 text-[11px] font-bold tracking-[0.12em] text-gray-700 uppercase">
+        <label className="flex cursor-pointer items-center gap-1 text-[13px] font-bold tracking-[0.12em] text-gray-700 uppercase">
           {label}
 
-          {required && <span className="text-[10px] text-red-500">*</span>}
+          {required && <span className="text-xs text-red-500">*</span>}
 
           {hint && (
             <span title={hint} className="cursor-help text-gray-400">
@@ -44,7 +44,7 @@ export function Field({ label, required, hint, error, children, className = "" }
           )}
         </label>
 
-        <span className="absolute -top-6 left-0 z-50 hidden rounded bg-black px-2 py-1 text-[10px] whitespace-nowrap text-white shadow-lg group-hover:block">
+        <span className="absolute -top-6 left-0 z-50 hidden rounded bg-black px-2 py-1 text-xs whitespace-nowrap text-white shadow-lg group-hover:block">
           {label}
         </span>
       </div>
@@ -52,7 +52,7 @@ export function Field({ label, required, hint, error, children, className = "" }
       {children}
 
       {error && (
-        <span className="flex animate-[fadeIn_0.2s_ease] items-center gap-1 text-[11px] text-red-500">
+        <span className="flex animate-[fadeIn_0.2s_ease] items-center gap-1 text-[13px] text-red-500">
           <FiAlertCircle className="h-3 w-3 flex-shrink-0" />
           {error}
         </span>
@@ -68,8 +68,8 @@ export function SectionDivider({ icon: Icon, title, subtitle }: SectionDividerPr
         <Icon className="h-4 w-4" />
       </div>
       <div className="min-w-0 flex-1">
-        <div className="text-[13px] font-bold text-[#2c6671]">{title}</div>
-        {subtitle && <div className="truncate text-[11px] text-gray-500">{subtitle}</div>}
+        <div className="text-sm font-bold text-[#2c6671]">{title}</div>
+        {subtitle && <div className="truncate text-[13px] text-gray-500">{subtitle}</div>}
       </div>
       <div className="hidden h-px flex-1 bg-gray-200 sm:block" />
     </div>
@@ -84,7 +84,7 @@ export function Pill({ children, onRemove, color = "primary" }: PillProps) {
   };
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${colors[color]} transition-all`}
+      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[13px] font-semibold ${colors[color]} transition-all`}
     >
       {children}
       {onRemove && (
@@ -101,7 +101,7 @@ export function Pill({ children, onRemove, color = "primary" }: PillProps) {
 
 export function StepBar({ step, steps, onStepClick }: StepBarProps) {
   return (
-    <div className="mb-4 flex items-stretch gap-1 rounded-xl border border-gray-200 bg-gray-50 p-1 shadow-xs">
+    <div className="flex items-stretch gap-1 rounded-xl border border-gray-200 bg-gray-50 p-1 shadow-xs">
       {steps.map((s, i) => {
         const active = i === step;
         const done = i < step;
@@ -110,10 +110,10 @@ export function StepBar({ step, steps, onStepClick }: StepBarProps) {
           <button
             key={i}
             onClick={() => onStepClick(i)}
-            className={`group relative flex flex-1 items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-[12px] transition-all duration-200 ${active ? "bg-[#2c6671] font-bold text-white shadow-md" : ""} ${done ? "bg-[#2c6671]/10 font-semibold text-[#2c6671] hover:bg-[#2c6671]/15" : ""} ${!active && !done ? "font-medium text-gray-600 hover:bg-gray-100" : ""} `}
+            className={`group relative flex flex-1 items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-sm transition-all duration-200 ${active ? "bg-[#2c6671] font-bold text-white shadow-md" : ""} ${done ? "bg-[#2c6671]/10 font-semibold text-[#2c6671] hover:bg-[#2c6671]/15" : ""} ${!active && !done ? "font-medium text-gray-600 hover:bg-gray-100" : ""} `}
           >
             <span
-              className={`inline-flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full text-[10px] font-bold transition-all duration-200 ${active ? "bg-white/20 text-white" : ""} ${done ? "bg-[#2c6671] text-white" : ""} ${!active && !done ? "bg-gray-200 text-gray-500" : ""} `}
+              className={`inline-flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full text-xs font-bold transition-all duration-200 ${active ? "bg-white/20 text-white" : ""} ${done ? "bg-[#2c6671] text-white" : ""} ${!active && !done ? "bg-gray-200 text-gray-500" : ""} `}
             >
               {done ? <FiCheck className="h-3 w-3 text-white" /> : <Icon className="h-3 w-3" />}
             </span>

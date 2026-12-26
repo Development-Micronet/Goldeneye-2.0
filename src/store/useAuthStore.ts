@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { useProductStore } from "../features/data/hooks/useproductStore";
+import { usePlanStore } from "../features/data/hooks/usePlanStore";
 
 export interface User {
   user: string;
@@ -40,6 +41,7 @@ export const useAuthStore = create<AuthState>()(
       },
       clearAuth: () => {
         useProductStore.getState().resetProductStore();
+        usePlanStore.getState().clearPlan();
         set({ accessToken: null, refreshToken: null, user: null });
       },
     }),

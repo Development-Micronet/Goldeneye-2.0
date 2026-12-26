@@ -16,17 +16,17 @@ export const CLS: {
   card: string;
   badge: string;
 } = {
-  label: "block text-[10px] font-bold uppercase tracking-wider text-gray-700 mb-1",
+  label: "block text-xs font-bold uppercase tracking-wider text-gray-700 mb-1",
   input:
-    "w-full rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-xs text-gray-800 placeholder-gray-400 focus:border-[#2c6671] focus:outline-none focus:ring-1 focus:ring-[#2c6671] disabled:bg-gray-100 disabled:text-gray-400 shadow-xs transition-colors",
+    "w-full rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-[13px] text-gray-800 placeholder-gray-400 focus:border-[#2c6671] focus:outline-none focus:ring-1 focus:ring-[#2c6671] disabled:bg-gray-100 disabled:text-gray-400 shadow-xs transition-colors",
   select:
-    "w-full rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-xs text-gray-800 focus:border-[#2c6671] focus:outline-none focus:ring-1 focus:ring-[#2c6671] disabled:bg-gray-100 disabled:text-gray-400 shadow-xs transition-colors",
+    "w-full rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-[13px] text-gray-800 focus:border-[#2c6671] focus:outline-none focus:ring-1 focus:ring-[#2c6671] disabled:bg-gray-100 disabled:text-gray-400 shadow-xs transition-colors",
   sectionTitle:
-    "text-xs font-black uppercase tracking-widest text-[#2c6671] flex items-center gap-1.5",
+    "text-[13px] font-black uppercase tracking-widest text-[#2c6671] flex items-center gap-1.5",
   divider: "border-t border-gray-200 my-2.5",
-  card: "rounded-xl border border-gray-200 bg-white p-3.5 mt-2.5 shadow-xs",
+  card: "rounded-xl border border-gray-200 bg-white px-3.5 py-2.5 shadow-xs",
   badge:
-    "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold bg-[#2c6671]/10 text-[#2c6671]",
+    "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[13px] font-semibold bg-[#2c6671]/10 text-[#2c6671]",
 };
 export const TODAY: string = new Date().toISOString().split("T")[0];
 export const COMPANY_HEADERS = [
@@ -61,12 +61,17 @@ export type Step = {
 
 export const STEPS: Step[] = [
   {
-    title: "Details and Items",
+    title: "Details",
     shortTitle: "Details",
     icon: FiFileText,
     desc: "Quotation metadata & client info",
   },
-  // { title: "Line Items", shortTitle: "Items",   icon: FiPackage,   desc: "Products, pricing & GST configuration"  },
+  {
+    title: "Products",
+    shortTitle: "Products",
+    icon: FiPackage,
+    desc: "Products, pricing & GST configuration",
+  },
   {
     title: "Images & Terms",
     shortTitle: "Images & T/C",
@@ -279,4 +284,3 @@ export const GEO_DATA: Record<string, Record<string, string[]>> = {
   },
 };
 
-export const COUNTRIES: string[] = Object.keys(GEO_DATA).sort();

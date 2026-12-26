@@ -47,11 +47,11 @@ export function GSTSummaryPanel({ quotationItem = [], fmt }: GSTSummaryPanelProp
 
   return (
     <div className="border-light-300 mt-2 rounded-lg border bg-white px-3 py-2">
-      <span className="text-primary-600 mb-1.5 block text-[9px] font-black tracking-widest uppercase">
+      <span className="text-primary-600 mb-1.5 block text-[11px] font-black tracking-widest uppercase">
         GST Breakdown
       </span>
       <div className="overflow-x-auto">
-        <table className="w-full border-collapse text-[9px]">
+        <table className="w-full border-collapse text-[11px]">
           <thead>
             <tr className="bg-primary-50">
               <th className="border-primary-100 text-primary-700 border px-2 py-1 text-left font-bold">

@@ -30,6 +30,7 @@ export const GeometricProcessing: Option[] = [
   { Label: "Ortho", Value: "Ortho" },
   { Label: "Projected", Value: "Projected" },
   { Label: "Primary", Value: "Primary" },
+  { Label: "Pansharpened", Value: "Pansharpened" },
 ];
 
 export const TechnicalSpecification: string[] = [

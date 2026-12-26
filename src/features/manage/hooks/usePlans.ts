@@ -59,7 +59,9 @@ const handleApiError = async (err: any, token: string): Promise<never> => {
     errorMessage = err.message;
   }
 
-  throw new Error(errorMessage);
+  const error = new Error(errorMessage) as Error & { status?: number };
+  error.status = err.response?.status;
+  throw error;
 };
 
 export const usePlans = (options?: { enabled?: boolean }) => {
@@ -91,6 +93,7 @@ export const usePlans = (options?: { enabled?: boolean }) => {
 export const useMyPlan = (options?: { enabled?: boolean }) => {
   const accessToken = useAuthStore((state) => state.accessToken);
   const setPlan = usePlanStore((state) => state.setPlan);
+  const clearPlan = usePlanStore((state) => state.clearPlan);
 
   const token = accessToken?.replace("Bearer ", "").trim() || "";
 
@@ -105,14 +108,25 @@ export const useMyPlan = (options?: { enabled?: boolean }) => {
       try {
         const encryptedResponse = await getMyPlan();
 
-        if (typeof encryptedResponse.data === "string") {
-          const decrypted = await decryptAESGCM(encryptedResponse.data, token);
-
-          return decrypted.data || decrypted;
+        if (!encryptedResponse) {
+          clearPlan();
+          return null;
         }
 
-        return encryptedResponse.data || encryptedResponse;
+        if (typeof encryptedResponse.data === "string") {
+          const decrypted = await decryptAESGCM(encryptedResponse.data, token);
+          const planData = decrypted.data || decrypted;
+          setPlan(planData);
+          return planData;
+        }
+
+        const planData = encryptedResponse.data || encryptedResponse;
+        setPlan(planData);
+        return planData;
       } catch (err: any) {
+        if (err.response?.status === 404) {
+          clearPlan();
+        }
         if (err.message && !err.response) {
           throw err;
         }
@@ -122,6 +136,7 @@ export const useMyPlan = (options?: { enabled?: boolean }) => {
     },
 
     enabled: options?.enabled !== false && !!token,
+    retry: false,
   });
 
   // Sync React Query data -> Zustand
@@ -131,12 +146,7 @@ export const useMyPlan = (options?: { enabled?: boolean }) => {
     }
   }, [query.data, setPlan]);
 
-  return useQuery({
-    queryKey: ["my-plan"],
-    queryFn: getMyPlan,
-    enabled: options?.enabled ?? true,
-    retry: false,
-  });
+  return query;
 };
 
 export const useCreatePlanMutation = () => {

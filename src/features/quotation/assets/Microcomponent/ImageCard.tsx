@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { FiX, FiPaperclip } from "react-icons/fi";
+import { FiX } from "react-icons/fi";
+import AttachmentRow from "./AttachmentRow";
 
 interface SupportingFile {
   name: string;
@@ -25,13 +26,6 @@ interface ImageCardProps {
   allowfile?: ("kml" | "html" | "jpg")[];
 }
 
-type FileConfig = {
-  accept: string;
-  label: string;
-  color: string;
-  type: "kml" | "html" | "jpg";
-};
-
 const ImageCard: React.FC<ImageCardProps> = ({
   img,
   index,
@@ -46,27 +40,6 @@ const ImageCard: React.FC<ImageCardProps> = ({
   const [showZoom, setShowZoom] = useState<boolean>(false);
   const [zoomPos, setZoomPos] = useState({ x: 50, y: 50 });
 
-  const fileConfig: Record<"kml" | "html" | "jpg", FileConfig> = {
-    kml: {
-      accept: ".kml,.kmz",
-      label: "KML",
-      color: "text-green-700 bg-green-50 border-green-100",
-      type: "kml",
-    },
-    html: {
-      accept: ".html,.htm",
-      label: "HTML",
-      color: "text-blue-700 bg-blue-50 border-blue-100",
-      type: "html",
-    },
-    jpg: {
-      accept: ".jpg,.jpeg,.png",
-      label: "Image",
-      color: "text-purple-700 bg-purple-50 border-purple-100",
-      type: "jpg",
-    },
-  };
-
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement, MouseEvent>) => {
     const rect = e.currentTarget.getBoundingClientRect();
 
@@ -79,7 +52,7 @@ const ImageCard: React.FC<ImageCardProps> = ({
   return (
     <>
       {/* CARD */}
-      <div className="overflow-hidden rounded-xl border bg-white shadow-sm transition hover:shadow-md">
+      <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm transition hover:shadow-md">
         {/* IMAGE + TOP-RIGHT REMOVE */}
         <div
           className="group relative cursor-zoom-in"
@@ -90,19 +63,19 @@ const ImageCard: React.FC<ImageCardProps> = ({
           <img
             src={img.dataUrl}
             alt={img.caption || `Image ${index + 1}`}
-            className="h-28 w-full object-cover"
+            className="h-32 w-full object-cover"
           />
 
           <button
             type="button"
             onClick={() => removeImage(index)}
-            className="absolute top-2 right-2 text-red-500 hover:text-red-600"
+            className="absolute top-2 right-2 flex h-6 w-6 cursor-pointer items-center justify-center rounded-full bg-black/60 text-white transition-colors hover:bg-red-600"
             title="Remove Image"
           >
-            <FiX className="h-4 w-4" />
+            <FiX className="h-3.5 w-3.5" />
           </button>
 
-          <div className="absolute bottom-2 left-2 rounded bg-black/50 px-2 py-[2px] text-[10px] text-white">
+          <div className="absolute bottom-2 left-2 rounded bg-black/50 px-2 py-[2px] text-xs text-white">
             {index + 1}/{total}
           </div>
         </div>
@@ -111,7 +84,7 @@ const ImageCard: React.FC<ImageCardProps> = ({
         <div className="space-y-2 p-2">
           {/* CAPTION */}
           <input
-            className={`${inputCls} w-full rounded border px-2 py-1 text-xs outline-none focus:ring-1 focus:ring-gray-300`}
+            className={`${inputCls} w-full rounded border px-2 py-1 text-[13px] outline-none focus:ring-1 focus:ring-gray-300`}
             value={img.caption || ""}
             placeholder="Add caption..."
             onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
@@ -120,54 +93,29 @@ const ImageCard: React.FC<ImageCardProps> = ({
           />
 
           {/* FILE ATTACHMENTS */}
-          <div className="flex flex-wrap gap-2">
-            {allowfile.map((type) => {
-              const config = fileConfig[type];
-
-              const existingFile = img.supportingfiles?.find((f) => f.fileType === type);
-
-              return (
-                <div key={type} className="flex flex-col gap-1">
-                  <label
-                    className={`flex cursor-pointer items-center gap-1 rounded border px-2 py-1 text-[10px] ${config.color}`}
-                  >
-                    <FiPaperclip className="h-3 w-3" />
-                    {config.label}
-
-                    <input
-                      type="file"
-                      accept={config.accept}
-                      className="hidden"
-                      onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
-                        const file = e.target.files?.[0];
-                        if (file) {
-                          attachFile(index, file, config.type);
-                        }
-                      }}
-                    />
-                  </label>
-
-                  {existingFile && (
-                    <div className="flex items-center justify-between rounded border bg-gray-50 px-2 py-1 text-[9px]">
-                      <span className="max-w-[80px] truncate">{existingFile.name}</span>
-
-                      <FiX
-                        className="h-3 w-3 cursor-pointer text-red-500"
-                        onClick={() => detachFile(index, config.type)}
-                      />
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+          {allowfile.length > 0 && (
+            <div className="divide-y divide-gray-100 rounded-md border border-gray-200">
+              {allowfile.map((type) => {
+                const attached = img.supportingfiles?.find((f) => f.fileType === type);
+                return (
+                  <AttachmentRow
+                    key={type}
+                    type={type}
+                    name={attached?.name}
+                    onPick={(file) => attachFile(index, file, type)}
+                    onRemove={attached && (() => detachFile(index, type))}
+                  />
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
 
       {/* ZOOM */}
       {showZoom && (
         <div className="fixed right-6 bottom-20 z-[9999] h-[380px] w-[380px] overflow-hidden rounded-xl border bg-black shadow-xl">
-          <div className="bg-black/80 p-2 text-[10px] text-white">
+          <div className="bg-black/80 p-2 text-xs text-white">
             {img.caption || `Image ${index + 1}`}
           </div>
 

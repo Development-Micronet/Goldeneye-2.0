@@ -43,8 +43,6 @@ export default function Navbar() {
   const roleName = user?.roleName?.toLowerCase() || "";
   const captureScreenshot = useScreenshotStore((state) => state.captureScreenshot);
   const setImages = useImageStore((state) => state.setImages);
-  const quotationItem = useQuotationItemStore((state) => state.quotationItem);
-  const setQuotationItems = useQuotationItemStore((state) => state.setQuotationItems);
   const { allowedServices, hasService } = useAllowedServices();
 
   const isArchiveAndGeo3dOnly = isArchiveAndGeo3dOnlyUser(user);
@@ -301,6 +299,7 @@ export default function Navbar() {
 
         result.push({
           item: itemName,
+          archiveKey: itemObj.archiveKey,
           unit: "Sqkm",
           qty: 1,
           price: 0,
@@ -369,8 +368,13 @@ export default function Navbar() {
     }
 
     const { hasProducts, data } = checkHasSelectedProducts();
+    // Products that are in the quotation but were unselected in the list
+    const { unselectedKeys } = useArchiveProductStore.getState();
+    const hasUnselected = useQuotationItemStore
+      .getState()
+      .quotationItem.some((row) => unselectedKeys.includes(row.archiveKey ?? ""));
 
-    if (!hasProducts) {
+    if (!hasProducts && !hasUnselected) {
       toast.warn("Please draw an AOI on the map and select products from search results first.");
       return;
     }
@@ -399,10 +403,15 @@ export default function Navbar() {
       sessionStorage.getItem("area") || otherData?.area || "",
     );
 
-    setQuotationItems([...quotationItem, ...formattedItems]);
+    const { added, removed } = useQuotationItemStore
+      .getState()
+      .syncArchiveItems(formattedItems, unselectedKeys);
 
     navigate("/quotation?view=create");
-    toast.success("✅ Products added to quotation successfully!");
+    if (added) toast.success("✅ Products added to quotation successfully!");
+    if (removed)
+      toast.info(`${removed} unselected product${removed > 1 ? "s" : ""} removed from the quotation.`);
+    if (!added && !removed) toast.info("These products are already in the quotation.");
   };
 
   const username = user?.user || "user";

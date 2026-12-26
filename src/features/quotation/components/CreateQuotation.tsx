@@ -12,11 +12,10 @@ import {
   FiChevronRight,
   FiPlus,
   FiUploadCloud,
-  FiEye,
   FiDownload,
-  FiArrowLeft,
   FiRefreshCcw,
   FiCheck,
+  FiTrash2,
   FiRotateCw,
 } from "react-icons/fi";
 import { downloadAsPDF } from "../hooks/Usepdfdownload.ts";
@@ -32,16 +31,15 @@ import {
   parseRange,
   validateStep0,
   validateStep1,
-  GEO_DATA,
-  COUNTRIES,
   CLS,
 } from "../Shared/Quotation.ts";
 import { useQuotationItemStore } from "../mystore/features/useQuotationItemStore";
 import { useQuotationInfoStore } from "../mystore/features/useQuotationInfoStore";
 import { useImageStore } from "../mystore/features/useImageStore";
 import { useTechspecImages } from "../hooks/useTechspecImages";
-import { createPortal } from "react-dom";
-import { useEscapeToClose } from "../hooks/useEscapeToClose";
+import { clearDraft, useDraftKey, useDraftState } from "../hooks/useQuotationDraft";
+import { useLocations } from "../hooks/useLocations";
+import { SearchSelect } from "../assets/Microcomponent/SearchSelect";
 import { useQuotationPermissions } from "../hooks/useQuotationPermissions";
 import { DiscountInput } from "../reusablecomponents/inputBox/DiscountInput";
 import { useAreaStore } from "../mystore/features/useAreaStore";
@@ -88,14 +86,15 @@ function Toggle({ checked, onChange, label }: ToggleProps) {
           }`}
         />
       </div>
-      {label && <span className="text-xs font-bold text-[#2c6671]">{label}</span>}
+      {label && <span className="text-[13px] font-bold text-[#2c6671]">{label}</span>}
     </label>
   );
 }
 
 // ─── Main Component ──────────────────────────────────────────────────────────
-export default function CreateQuotation() {
-  const iframeRef = useRef(null);
+export default function CreateQuotation({ onClear }: { onClear: () => void }) {
+  // What the user fills in is kept here when they visit another page, until submit or "Clear form"
+  const draftKey = useDraftKey("create");
   // ── Zustand state ──
   const quotationItem = useQuotationItemStore((s) => s.quotationItem);
   const addQuotationItem = useQuotationItemStore((s) => s.addQuotationItem);
@@ -112,8 +111,6 @@ export default function CreateQuotation() {
   const queryClient = useQueryClient();
   const images = useImageStore((state) => state.images);
   const setImagesZustand = useImageStore((state) => state.setImages);
-  const removeImageZustand = useImageStore((state) => state.removeImage);
-  const updateCaptionZustand = useImageStore((state) => state.updateCaption);
   const clearImages = useImageStore((state) => state.clearImages);
   const area = useAreaStore((s) => s.area);
 
@@ -125,33 +122,36 @@ export default function CreateQuotation() {
   const endDate = formatDate(filterObj?.endDate?.slice(0, 10) || "");
 
   // ── Step & UI state ──
-  const [step, setStep] = useState<number>(0);
-  const [previewOpen, setPreviewOpen] = useState<boolean>(false);
+  const [step, setStep] = useDraftState<number>(draftKey, "step", 0);
   const { canAddTech } = useQuotationPermissions();
-  const handlePreviewLoad = useEscapeToClose(previewOpen, () => setPreviewOpen(false));
   const [formErrors, setFormErrors] = useState<any>({});
   const [pdfLoading, setPdfLoading] = useState<boolean>(false);
   const [submitAttempt, setSubmitAttempt] = useState<boolean>(false);
-  const [extraImages, setExtraImages] = useState<any[]>([]);
+  const [extraImages, setExtraImages] = useDraftState<any[]>(draftKey, "extraImages", []);
+  // The images of the store that are already in extraImages
+  const [seenImages, setSeenImages] = useDraftState<any>(draftKey, "seenImages", null);
 
   // ── Quote meta ──
   const [quote_no, set_quote_no] = useState<string>("");
-  const [reference_no, set_reference_no] = useState<string>("");
-  const [reference_date, set_reference_date] = useState<any>(YESTERDAY);
+  const [reference_no, set_reference_no] = useDraftState<string>(draftKey, "reference_no", "");
+  // The reference number we filled in, to know if the user typed another one
+  const [auto_reference_no, set_auto_reference_no] = useDraftState<string>(
+    draftKey,
+    "auto_reference_no",
+    "",
+  );
+  const [reference_date, set_reference_date] = useDraftState<any>(draftKey, "reference_date", YESTERDAY);
 
   // ── Discount ──
-  const [discountEnabled, setDiscountEnabled] = useState<boolean>(false);
-  const [discountPct, setDiscountPct] = useState<number>(0);
+  const [discountEnabled, setDiscountEnabled] = useDraftState<boolean>(draftKey, "discountEnabled", false);
+  const [discountPct, setDiscountPct] = useDraftState<number>(draftKey, "discountPct", 0);
 
-  const [allowfile, setAllowfile] = useState<any[]>(["kml", "html", "jpg"]);
-  const [attachKml, setAttachKml] = useState<boolean>(true);
-  const [attachHtml, setAttachHtml] = useState<boolean>(true);
-  const [attachJpg, setAttachJpg] = useState<boolean>(true);
-  const [enableborder, setenableborder] = useState<boolean>(false);
+  const [allowfile, setAllowfile] = useDraftState<any[]>(draftKey, "allowfile", ["kml", "html", "jpg"]);
+  const [attachKml, setAttachKml] = useDraftState<boolean>(draftKey, "attachKml", true);
+  const [attachHtml, setAttachHtml] = useDraftState<boolean>(draftKey, "attachHtml", true);
+  const [attachJpg, setAttachJpg] = useDraftState<boolean>(draftKey, "attachJpg", true);
+  const enableborder = false;
 
-  const Onchangeborder = () => {
-    setenableborder(!enableborder);
-  };
   const toggleFileType = (key, value) => {
     if (value) {
       setAllowfile((prev) => [...prev, key]);
@@ -161,46 +161,48 @@ export default function CreateQuotation() {
   };
 
   // ── FROM COMPANY fields ──
-  const [from_company, set_from_company] = useState<string>("");
-  const [from_company_email, set_from_company_email] = useState<any>(
+  const [from_company, set_from_company] = useDraftState<string>(draftKey, "from_company", "");
+  const [from_company_email, set_from_company_email] = useDraftState<any>(draftKey, "from_company_email", 
     quotationinfo.from_company_email || "",
   );
-  const [from_company_authorized_person, set_from_company_authorized_person] = useState<any>(
+  const [from_company_authorized_person, set_from_company_authorized_person] = useDraftState<any>(draftKey, "from_company_authorized_person", 
     quotationinfo.from_company_authorized_person || "",
   );
   const [
     from_company_authorized_person_designation,
     set_from_company_authorized_person_designation,
-  ] = useState<any>(quotationinfo.from_company_authorized_person_designation || "");
-  const [from_company_address, set_from_company_address] = useState<any>(
+  ] = useDraftState<any>(draftKey, "from_company_authorized_person_designation", quotationinfo.from_company_authorized_person_designation || "");
+  const [from_company_address, set_from_company_address] = useDraftState<any>(draftKey, "from_company_address", 
     quotationinfo.from_company_address || "",
   );
 
   // ── TO COMPANY fields ──
-  const [to_company, set_to_company] = useState<any>(quotationinfo.to_company || "");
+  const [to_company, set_to_company] = useDraftState<any>(draftKey, "to_company", quotationinfo.to_company || "");
   const [receiver_company_authorized_person, set_receiver_company_authorized_person] =
-    useState<any>(quotationinfo.receiver_company_authorized_person || "");
+    useDraftState<any>(draftKey, "receiver_company_authorized_person", quotationinfo.receiver_company_authorized_person || "");
   const [
     receiver_company_authorized_person_designation,
     set_receiver_company_authorized_person_designation,
-  ] = useState<any>(quotationinfo.receiver_company_authorized_person_designation || "");
-  const [receiver_company_email, setreceiver_company_email] = useState<string>("");
+  ] = useDraftState<any>(draftKey, "receiver_company_authorized_person_designation", quotationinfo.receiver_company_authorized_person_designation || "");
+  const [receiver_company_email, setreceiver_company_email] = useDraftState<string>(draftKey, "receiver_company_email", "");
   // ── Address fields ──
-  const [address_line_1, set_address_line_1] = useState<any>(quotationinfo.address_line_1 || "");
-  const [address_line_2, set_address_line_2] = useState<any>(quotationinfo.address_line_2 || "");
-  const [sameAsLine1, setSameAsLine1] = useState<boolean>(false);
-  const [country, setcountry] = useState<any>(quotationinfo.country || "India");
-  const [stateVal, setstateVal] = useState<any>(quotationinfo.state || "");
-  const [city, setcity] = useState<any>(quotationinfo.city || "");
-  const [postal_code, setpostal_code] = useState<any>(quotationinfo.postal_code || "");
+  const [address_line_1, set_address_line_1] = useDraftState<any>(draftKey, "address_line_1", quotationinfo.address_line_1 || "");
+  const [address_line_2, set_address_line_2] = useDraftState<any>(draftKey, "address_line_2", quotationinfo.address_line_2 || "");
+  const [sameAsLine1, setSameAsLine1] = useDraftState<boolean>(draftKey, "sameAsLine1", false);
+  const [country, setcountry] = useDraftState<any>(draftKey, "country", quotationinfo.country || "India");
+  const [stateVal, setstateVal] = useDraftState<any>(draftKey, "stateVal", quotationinfo.state || "");
+  const [city, setcity] = useDraftState<any>(draftKey, "city", quotationinfo.city || "");
+  const [postal_code, setpostal_code] = useDraftState<any>(draftKey, "postal_code", quotationinfo.postal_code || "");
 
-  const [validity, set_validity] = useState<any>(quotationinfo.validity || "30");
-  const [date, set_date] = useState<any>(TODAY || "");
+  const [validity, set_validity] = useDraftState<any>(draftKey, "validity", quotationinfo.validity || "30");
+  const [date, set_date] = useDraftState<any>(draftKey, "date", TODAY || "");
 
   const [iframeKey, setIframeKey] = useState<number>(0);
 
   // ── GST regime: auto-switch based on state ──
-  const isInterState = stateVal !== "" && stateVal !== MAHARASHTRA;
+  // Outside India it is always IGST, also for countries without states
+  const isInterState =
+    (country !== "" && country !== "India") || (stateVal !== "" && stateVal !== MAHARASHTRA);
   const cgst_pct = isInterState ? 0 : 9;
   const sgst_pct = isInterState ? 0 : 9;
   const igst_pct = isInterState ? 18 : 0;
@@ -237,9 +239,13 @@ export default function CreateQuotation() {
     },
   ];
   const [terms_and_specifications, set_terms_and_specifications] =
-    useState<any>(Termsandconditions);
+    useDraftState<any>(draftKey, "terms_and_specifications", Termsandconditions);
   const [editMode, setEditMode] = useState<boolean>(false);
+  const termsFor = useRef(`${from_company}|${validity}`);
   useEffect(() => {
+    // Only when the company or validity changes, so edited terms stay after visiting another page
+    if (termsFor.current === `${from_company}|${validity}`) return;
+    termsFor.current = `${from_company}|${validity}`;
     set_terms_and_specifications([
       {
         label: "Payment",
@@ -284,8 +290,7 @@ export default function CreateQuotation() {
     set_terms_and_specifications(updated);
   };
   // ── Cascading geo ──
-  const availableStates = country ? Object.keys(GEO_DATA[country] || {}).sort() : [];
-  const availableCities = country && stateVal ? (GEO_DATA[country]?.[stateVal] || []).sort() : [];
+  const locations = useLocations(country, stateVal);
 
   useEffect(() => {
     if (!from_company) return;
@@ -347,7 +352,9 @@ export default function CreateQuotation() {
   useEffect(() => {
     if (nextQuoteQuery.data) {
       set_quote_no(nextQuoteQuery.data.next_quote_no ?? "");
-      set_reference_no(nextQuoteQuery.data.next_reference_no ?? "");
+      const next = nextQuoteQuery.data.next_reference_no ?? "";
+      set_reference_no((prev) => (!prev || prev === auto_reference_no ? next : prev));
+      set_auto_reference_no(next);
     }
   }, [nextQuoteQuery.data]);
 
@@ -361,15 +368,27 @@ export default function CreateQuotation() {
     return () => document.removeEventListener("mousedown", handler);
   }, []);
   useEffect(() => {
+    if (images === seenImages) return;
+    setSeenImages(images);
     if (!Array.isArray(images) || images.length === 0) return;
 
-    setExtraImages(
-      images.map((img) => ({
-        dataUrl: img?.dataUrl || null,
-        caption: img?.caption || "Map Screenshot",
-        supportingfiles: Array.isArray(img?.supportingfiles) ? img.supportingfiles : [],
-      })),
-    );
+    // A new map screenshot replaces the old one. Its attachments and the uploaded images stay.
+    setExtraImages((prev) => {
+      const old = prev.find((img) => !(img.file instanceof File));
+      return [
+        ...images.map((img, i) => ({
+          dataUrl: img?.dataUrl || null,
+          caption: (i === 0 && old?.caption) || img?.caption || "Map Screenshot",
+          supportingfiles:
+            i === 0 && old?.supportingfiles?.length
+              ? old.supportingfiles
+              : Array.isArray(img?.supportingfiles)
+                ? img.supportingfiles
+                : [],
+        })),
+        ...prev.filter((img) => img.file instanceof File),
+      ];
+    });
   }, [images]);
   const {
     techspecimage,
@@ -452,10 +471,6 @@ export default function CreateQuotation() {
     enableborder,
   });
 
-  useEffect(() => {
-    if (previewOpen && iframeRef.current) iframeRef.current.srcdoc = previewHTML;
-  }, [previewOpen, previewHTML, discountEnabled, discountPct]);
-
   const handleinfo = (field, val) => updateField({ field, value: val });
 
   // ── Add blank product row ──
@@ -504,23 +519,16 @@ export default function CreateQuotation() {
       r.readAsDataURL(file);
     });
 
-  const handleUpdateCaption = (i, v) => {
-    setExtraImages((p) => {
-      const updated = p.map((img, idx) => (idx === i ? { ...img, caption: v } : img));
-      setImagesZustand(updated);
-      return updated;
-    });
-    updateCaptionZustand({ index: i, caption: v });
+  const saveImages = (updated) => {
+    setExtraImages(updated);
+    setImagesZustand(updated);
+    setSeenImages(useImageStore.getState().images);
   };
 
-  const handleRemoveImage = (i) => {
-    setExtraImages((p) => {
-      const updated = p.filter((_, idx) => idx !== i);
-      setImagesZustand(updated);
-      return updated;
-    });
-    removeImageZustand(i);
-  };
+  const handleUpdateCaption = (i, v) =>
+    saveImages(extraImages.map((img, idx) => (idx === i ? { ...img, caption: v } : img)));
+
+  const handleRemoveImage = (i) => saveImages(extraImages.filter((_, idx) => idx !== i));
 
   const attachFile = (i, file, type) => {
     const fileUrl = URL.createObjectURL(file);
@@ -571,30 +579,43 @@ export default function CreateQuotation() {
   };
 
   // ── Step navigation ──
-  const goNext = () => {
-    let errors = {};
-    if (step === 0)
-      errors = validateStep0({
-        to_company,
-        from_company,
-        reference_date,
-      });
-    if (step === 1) errors = validateStep1({ items: quotationItem });
-    if (Object.keys(errors).length) {
-      setFormErrors(errors);
-      setSubmitAttempt(true);
-      Object.values(errors).forEach((msg) => toast.error(msg));
-      return;
+  const stepErrors = (n: number): Record<string, string> => {
+    if (n === 0) return validateStep0({ to_company, from_company, reference_date });
+    if (n === 1) return validateStep1({ items: quotationItem });
+    return {};
+  };
+
+  // Used by Next, Back, the tabs and the dots. Going forward stops at the first step that is not filled.
+  const goToStep = (target: number) => {
+    let next = Math.max(0, Math.min(STEPS.length - 1, target));
+    let errors: Record<string, string> = {};
+    for (let n = step; n < next; n++) {
+      errors = stepErrors(n);
+      if (Object.keys(errors).length) {
+        next = n;
+        setSubmitAttempt(true);
+        Object.values(errors).forEach((msg) => toast.error(msg));
+      }
     }
-    setFormErrors({});
-    setStep((s) => Math.min(STEPS.length - 1, s + 1));
+    setFormErrors(errors);
+    setStep(next);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  const goBack = () => {
-    setFormErrors({});
-    setStep((s) => Math.max(0, s - 1));
-    window.scrollTo({ top: 0, behavior: "smooth" });
+  const goNext = () => goToStep(step + 1);
+  const goBack = () => goToStep(step - 1);
+
+  const clearAll = () => {
+    clearImages();
+    resetQuotation();
+    resetQuotationItems();
+    clearDraft(draftKey);
+  };
+
+  const handleClear = () => {
+    if (!window.confirm("Clear everything in this quotation, including products and images?")) return;
+    clearAll();
+    onClear();
   };
 
   // ── Submit ──
@@ -606,10 +627,8 @@ export default function CreateQuotation() {
         queryClient.invalidateQueries({ queryKey: ["quotations_search"] });
 
         // 1. Cleanup app state first
-        clearImages();
-        resetQuotation();
-        resetQuotationItems();
-        localStorage.removeItem("initialImages");
+        clearAll();
+        queryClient.invalidateQueries({ queryKey: ["next_quote_no"] });
 
         // 2. Show success message
         toast.success(data?.message || "Quotation created!");
@@ -800,7 +819,7 @@ export default function CreateQuotation() {
   // ─────────────────────────────────────────────────────────────────────────
   return (
     <div className="flex h-full flex-col">
-      <StepBar step={step} steps={STEPS} onStepClick={setStep} />
+      <StepBar step={step} steps={STEPS} onStepClick={goToStep} />
 
       <div className="flex-1 space-y-2 overflow-y-auto px-3 py-2">
         {/* ══════════════════════════════════════════════ STEP 0 */}
@@ -850,7 +869,7 @@ export default function CreateQuotation() {
                 {canAddTech && (
                   <Link
                     to="/addtech"
-                    className="text-primary-600 hover:text-primary-700 text-[9px] font-semibold underline"
+                    className="text-primary-600 hover:text-primary-700 text-[11px] font-semibold underline"
                   >
                     + Add Tech
                   </Link>
@@ -860,7 +879,7 @@ export default function CreateQuotation() {
               {/* Company select */}
               <Field label="Company" required error={formErrors.from_company}>
                 <select
-                  className={`border-light-300 text-dark-700 focus:border-primary-400 focus:ring-primary-200 disabled:bg-light-100 disabled:text-light-400 w-64 rounded border bg-white px-2 py-1 text-[11px] focus:ring-1 focus:outline-none`}
+                  className={`border-light-300 text-dark-700 focus:border-primary-400 focus:ring-primary-200 disabled:bg-light-100 disabled:text-light-400 w-64 rounded border bg-white px-2 py-1 text-[13px] focus:ring-1 focus:outline-none`}
                   value={from_company}
                   onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
                     const val = e.target.value;
@@ -897,7 +916,7 @@ export default function CreateQuotation() {
                   <span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-500" />
                   To Company
                 </span>
-                <span className="text-light-400 text-[9px]">Client / Receiver details</span>
+                <span className="text-light-400 text-[11px]">Client / Receiver details</span>
               </div>
 
               {/* Row 1 — Company + Person + Designation */}
@@ -993,60 +1012,55 @@ export default function CreateQuotation() {
                       }
                       className="accent-primary-600 h-3 w-3"
                     />
-                    <span className="text-light-500 text-[9px]">Same as Line 1</span>
+                    <span className="text-light-500 text-[11px]">Same as Line 1</span>
                   </label>
                 </Field>
                 <Field label="Country" required>
-                  <select
-                    className={CLS.select}
+                  <SearchSelect
+                    label="Country"
                     value={country}
-                    onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                      handleCountryChange(e.target.value)
-                    }
-                  >
-                    <option value="">Select</option>
-                    {COUNTRIES.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
+                    options={locations.countries}
+                    onChange={handleCountryChange}
+                    placeholder="Select"
+                  />
                 </Field>
 
                 <Field label="State" required>
-                  <select
-                    className={CLS.select}
+                  <SearchSelect
+                    label="State"
                     value={stateVal}
-                    disabled={!country}
-                    onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                      handleStateChange(e.target.value)
+                    options={locations.states}
+                    onChange={handleStateChange}
+                    allowOther={locations.canTypeState}
+                    disabled={!country || locations.hasNoStates}
+                    placeholder={
+                      !country
+                        ? "— country first"
+                        : locations.hasNoStates
+                          ? "— no states"
+                          : locations.loadingStates
+                            ? "Loading..."
+                            : "Select"
                     }
-                  >
-                    <option value="">{country ? "Select" : "— country first"}</option>
-                    {availableStates.map((s) => (
-                      <option key={s} value={s}>
-                        {s}
-                      </option>
-                    ))}
-                  </select>
+                  />
                 </Field>
 
                 <Field label="City">
-                  <select
-                    className={CLS.select}
+                  <SearchSelect
+                    label="City"
+                    allowOther
                     value={city}
-                    disabled={!stateVal}
-                    onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                      handleCityChange(e.target.value)
+                    options={locations.cities}
+                    onChange={handleCityChange}
+                    disabled={!stateVal && !locations.hasNoStates}
+                    placeholder={
+                      !stateVal && !locations.hasNoStates
+                        ? "— state first"
+                        : locations.loadingCities
+                          ? "Loading..."
+                          : "Select or type"
                     }
-                  >
-                    <option value="">{stateVal ? "Select" : "— state first"}</option>
-                    {availableCities.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
+                  />
                 </Field>
 
                 <Field label="Postal Code">
@@ -1066,7 +1080,7 @@ export default function CreateQuotation() {
               {/* GST badge */}
               {stateVal && (
                 <div
-                  className={`mt-2 flex items-center gap-1.5 rounded px-2 py-1 text-[9px] font-semibold ${gstBadge}`}
+                  className={`mt-2 flex items-center gap-1.5 rounded px-2 py-1 text-[11px] font-semibold ${gstBadge}`}
                 >
                   {isInterState
                     ? `⚡ Inter-state → IGST ${igst_pct}% applied`
@@ -1164,12 +1178,12 @@ export default function CreateQuotation() {
                         value={discountPct}
                         onChange={setDiscountPct}
                       />
-                      <span className="text-dark-600 text-xs font-semibold">%</span>
+                      <span className="text-dark-600 text-[13px] font-semibold">%</span>
                     </div>
 
                     {/* Badge */}
                     <span
-                      className={`${CLS.badge} rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-medium whitespace-nowrap text-amber-700`}
+                      className={`${CLS.badge} rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-[13px] font-medium whitespace-nowrap text-amber-700`}
                     >
                       Applied on base amount
                     </span>
@@ -1177,12 +1191,12 @@ export default function CreateQuotation() {
                 )}
 
                 {!discountEnabled && (
-                  <span className="text-light-400 text-xs">Toggle on to add client discount</span>
+                  <span className="text-light-400 text-[13px]">Toggle on to add client discount</span>
                 )}
               </div>
               <div className="mt-3 flex flex-col gap-3">
                 <div className="flex items-center gap-2">
-                  <span className="text-dark-500 text-[10px] font-bold tracking-wide uppercase">
+                  <span className="text-dark-500 text-xs font-bold tracking-wide uppercase">
                     Attachments
                   </span>
                   <div className="border-light-200 flex-1 border-t" />
@@ -1218,13 +1232,19 @@ export default function CreateQuotation() {
                         }}
                         className="accent-primary-600 h-3 w-3"
                       />
-                      <span className="text-dark-600 text-[10px] font-semibold">{label}</span>
+                      <span className="text-dark-600 text-xs font-semibold">{label}</span>
                     </label>
                   ))}
                 </div>
               </div>
             </div>
 
+          </>
+        )}
+
+        {/* ══════════════════════════════ STEP 1 — Products */}
+        {step === 1 && (
+          <>
             {/* ── PRODUCTS CARD ── */}
             <div className={CLS.card}>
               <div className="mb-1.5 flex items-center justify-between">
@@ -1232,7 +1252,7 @@ export default function CreateQuotation() {
                   <span className="inline-block h-2 w-2 rounded-full bg-orange-500" />
                   Products ({quotationItem.length})
                   {quotationItem.length > 0 && (
-                    <span className="text-light-500 ml-2 text-[9px] font-normal">
+                    <span className="text-light-500 ml-2 text-[11px] font-normal">
                       Grand Total:{" "}
                       <strong className="text-primary-700 font-black">
                         ₹ {fmtINR(grandTotal)}
@@ -1243,22 +1263,22 @@ export default function CreateQuotation() {
                     </span>
                   )}
                 </span>
-                <details className="relative inline-block text-xs">
-                  <summary className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#2c6671] px-4 py-2 text-xs font-bold text-white shadow-md transition-all select-none hover:bg-[#204e57]">
+                <details className="relative inline-block text-[13px]">
+                  <summary className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#2c6671] px-4 py-2 text-[13px] font-bold text-white shadow-md transition-all select-none hover:bg-[#204e57]">
                     <FiPlus className="h-4 w-4 stroke-[2.5]" />
                     Add Product
                   </summary>
                   <div className="absolute right-0 z-20 mt-1.5 w-44 overflow-hidden rounded-xl border border-gray-200 bg-white p-1 shadow-xl">
                     <Link
                       to="/data"
-                      className="flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold text-gray-700 transition-colors hover:bg-[#2c6671]/10 hover:text-[#2c6671]"
+                      className="flex items-center gap-2 rounded-lg px-3 py-2 text-[13px] font-semibold text-gray-700 transition-colors hover:bg-[#2c6671]/10 hover:text-[#2c6671]"
                     >
                       Select from Data
                     </Link>
                     {/* <button
                       type="button"
                       onClick={addBlankRow}
-                      className="flex w-full items-center gap-2 text-left px-3 py-2 text-xs font-semibold text-gray-700 hover:bg-[#2c6671]/10 hover:text-[#2c6671] rounded-lg transition-colors cursor-pointer"
+                      className="flex w-full items-center gap-2 text-left px-3 py-2 text-[13px] font-semibold text-gray-700 hover:bg-[#2c6671]/10 hover:text-[#2c6671] rounded-lg transition-colors cursor-pointer"
                     >
                       Enter Manually
                     </button> */}
@@ -1267,18 +1287,18 @@ export default function CreateQuotation() {
               </div>
 
               {formErrors.items && (
-                <p className="mb-1.5 rounded border border-red-200 bg-red-50 px-2 py-0.5 text-[10px] font-semibold text-red-600">
+                <p className="mb-1.5 rounded border border-red-200 bg-red-50 px-2 py-0.5 text-xs font-semibold text-red-600">
                   {formErrors.items}
                 </p>
               )}
 
               {quotationItem.length === 0 ? (
-                <div className="border-light-200 text-light-400 rounded border-2 border-dashed py-6 text-center text-[11px]">
+                <div className="border-light-200 text-light-400 rounded border-2 border-dashed py-6 text-center text-[13px]">
                   No products yet — click <strong>Add Product</strong>
                 </div>
               ) : (
-                /* ── Scrollable product list ── */
-                <div className="space-y-2 overflow-y-auto pr-1" style={{ maxHeight: "420px" }}>
+                /* ── Product groups ── */
+                <div className="space-y-3">
                   {(() => {
                     const groupMap = new Map();
                     quotationItem.forEach((item, idx) => {
@@ -1298,7 +1318,7 @@ export default function CreateQuotation() {
                         <div key={key} className="relative">
                           {showMinWarn && (
                             <div className="absolute -top-0.5 right-0 z-10">
-                              <span className="rounded border border-amber-300 bg-amber-100 px-1.5 py-0.5 text-[8px] font-bold text-amber-700">
+                              <span className="rounded border border-amber-300 bg-amber-100 px-1.5 py-0.5 text-[11px] font-bold text-amber-700">
                                 ⚠ Min 25 sqkm for Archival (showing 25)
                               </span>
                             </div>
@@ -1346,12 +1366,12 @@ export default function CreateQuotation() {
           </>
         )}
 
-        {/* ══════════════════════════════════════════════ STEP 1 — Images */}
-        {step === 1 && (
+        {/* ══════════════════════════════════════════════ STEP 2 — Images */}
+        {step === 2 && (
           <div className={CLS.card}>
             <div className="mb-1.5 flex items-center justify-between">
               <span className={CLS.sectionTitle}>Supporting Images ({extraImages.length})</span>
-              <label className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#2c6671] px-4 py-2 text-xs font-bold text-white shadow-md transition-all hover:bg-[#204e57]">
+              <label className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#2c6671] px-4 py-2 text-[13px] font-bold text-white shadow-md transition-all hover:bg-[#204e57]">
                 <FiUploadCloud className="h-4 w-4" /> Upload
                 <input
                   type="file"
@@ -1375,7 +1395,7 @@ export default function CreateQuotation() {
                 className="group flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-[#2c6671]/40 bg-[#2c6671]/5 py-10 text-center transition-all duration-200 hover:border-[#2c6671] hover:bg-[#2c6671]/15"
               >
                 <FiUploadCloud className="h-8 w-8 text-[#2c6671] transition-transform duration-200 group-hover:scale-110" />
-                <p className="text-xs font-bold text-[#2c6671]">Click or drag images here</p>
+                <p className="text-[13px] font-bold text-[#2c6671]">Click or drag images here</p>
                 <input
                   type="file"
                   multiple
@@ -1387,7 +1407,7 @@ export default function CreateQuotation() {
                 />
               </label>
             ) : (
-              <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-6">
                 {extraImages.map((img, i) => (
                   <ImageCard
                     key={i}
@@ -1420,11 +1440,11 @@ export default function CreateQuotation() {
             {/* Checkbox Selection Panel */}
             {editMode && (
               <div className="mb-3 rounded-md border bg-gray-50 p-2">
-                <div className="mb-1 text-xs text-gray-500">Select terms to edit</div>
+                <div className="mb-1 text-[13px] text-gray-500">Select terms to edit</div>
 
                 <div className="flex flex-wrap gap-3">
                   {terms_and_specifications.map((term, i) => (
-                    <label key={i} className="flex cursor-pointer items-center gap-1 text-xs">
+                    <label key={i} className="flex cursor-pointer items-center gap-1 text-[13px]">
                       <input
                         type="checkbox"
                         checked={term.editable}
@@ -1466,27 +1486,19 @@ export default function CreateQuotation() {
           </div>
         )}
 
-        {/* ══════════════════════════════════════════════ STEP 2 — Preview */}
-        {step === 2 && (
+        {/* ══════════════════════════════════════════════ STEP 3 — Preview */}
+        {step === 3 && (
           <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gray-200 bg-white px-4 py-2.5 shadow-xs">
-              <span className="text-xs font-bold tracking-wider text-[#2c6671] uppercase">
+              <span className="text-[13px] font-bold tracking-wider text-[#2c6671] uppercase">
                 Review before submitting
               </span>
               <div className="flex flex-wrap items-center gap-2">
-                <Toggle checked={enableborder} label="Add border" onChange={Onchangeborder} />
-                <button
-                  type="button"
-                  onClick={() => setPreviewOpen(true)}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3.5 py-1.5 text-xs font-bold text-[#2c6671] shadow-xs transition-all hover:bg-gray-50"
-                >
-                  <FiEye className="h-3.5 w-3.5 stroke-[2.5]" /> Preview
-                </button>
                 <button
                   type="button"
                   onClick={handleManualPDF}
                   disabled={pdfLoading}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3.5 py-1.5 text-xs font-bold text-[#2c6671] shadow-xs transition-all hover:bg-gray-50 disabled:opacity-50"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3.5 py-1.5 text-[13px] font-bold text-[#2c6671] shadow-xs transition-all hover:bg-gray-50 disabled:opacity-50"
                 >
                   {pdfLoading ? (
                     <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-[#2c6671] border-t-transparent" />
@@ -1499,7 +1511,7 @@ export default function CreateQuotation() {
                   type="button"
                   onClick={handleSubmit}
                   disabled={mutation.isPending}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#2c6671] px-4 py-1.5 text-xs font-bold text-white shadow-md transition-all hover:bg-[#204e57] disabled:opacity-50"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#2c6671] px-4 py-1.5 text-[13px] font-bold text-white shadow-md transition-all hover:bg-[#204e57] disabled:opacity-50"
                 >
                   {mutation.isPending ? (
                     <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-t-transparent" />
@@ -1512,7 +1524,7 @@ export default function CreateQuotation() {
                   type="button"
                   onClick={fetchSpecification}
                   disabled={isFetchingSpecs}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3.5 py-1.5 text-xs font-bold text-[#2c6671] shadow-xs transition-all hover:bg-gray-50 disabled:opacity-50"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3.5 py-1.5 text-[13px] font-bold text-[#2c6671] shadow-xs transition-all hover:bg-gray-50 disabled:opacity-50"
                 >
                   {isFetchingSpecs ? (
                     <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-[#2c6671] border-t-transparent" />
@@ -1524,7 +1536,7 @@ export default function CreateQuotation() {
                 <button
                   type="button"
                   onClick={() => setIframeKey((prev) => prev + 1)}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#2c6671] px-4 py-1.5 text-xs font-bold text-white shadow-md transition-all hover:bg-[#204e57]"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#2c6671] px-4 py-1.5 text-[13px] font-bold text-white shadow-md transition-all hover:bg-[#204e57]"
                 >
                   <FiRotateCw className="h-3.5 w-3.5 stroke-[2.5]" /> Refresh
                 </button>
@@ -1547,21 +1559,30 @@ export default function CreateQuotation() {
 
       {/* ── Sticky bottom nav ── */}
       <div className="z-20 flex flex-shrink-0 items-center justify-between border-t border-gray-200 bg-white px-4 py-2.5 shadow-[0_-2px_10px_rgba(0,0,0,0.06)]">
-        <button
-          type="button"
-          onClick={goBack}
-          disabled={step === 0}
-          className="flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-4 py-2 text-xs font-bold text-[#2c6671] shadow-xs transition-all hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          <FiChevronLeft className="h-4 w-4 stroke-[2.5]" /> Back
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={goBack}
+            disabled={step === 0}
+            className="flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-4 py-2 text-[13px] font-bold text-[#2c6671] shadow-xs transition-all hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <FiChevronLeft className="h-4 w-4 stroke-[2.5]" /> Back
+          </button>
+          <button
+            type="button"
+            onClick={handleClear}
+            className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-2 text-[13px] font-bold text-red-600 shadow-xs transition-all hover:bg-red-50"
+          >
+            <FiTrash2 className="h-3.5 w-3.5" /> Clear form
+          </button>
+        </div>
 
         <div className="flex items-center gap-1.5">
           {STEPS.map((_, i) => (
             <button
               key={i}
               type="button"
-              onClick={() => setStep(i)}
+              onClick={() => goToStep(i)}
               className={`rounded-full transition-all duration-200 ${
                 i === step
                   ? "h-2 w-5 bg-[#2c6671]"
@@ -1577,7 +1598,7 @@ export default function CreateQuotation() {
           <button
             type="button"
             onClick={goNext}
-            className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#2c6671] px-5 py-2 text-xs font-bold text-white shadow-md transition-all hover:bg-[#204e57]"
+            className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#2c6671] px-5 py-2 text-[13px] font-bold text-white shadow-md transition-all hover:bg-[#204e57]"
           >
             Next <FiChevronRight className="h-4 w-4 stroke-[2.5]" />
           </button>
@@ -1586,66 +1607,12 @@ export default function CreateQuotation() {
             type="button"
             onClick={handleSubmit}
             disabled={mutation.isPending}
-            className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#2c6671] px-5 py-2 text-xs font-bold text-white shadow-md transition-all hover:bg-[#204e57] disabled:opacity-50"
+            className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#2c6671] px-5 py-2 text-[13px] font-bold text-white shadow-md transition-all hover:bg-[#204e57] disabled:opacity-50"
           >
             {mutation.isPending ? "Submitting..." : "Submit Quotation"}
           </button>
         )}
       </div>
-
-      {/* ── Full-screen preview modal ── */}
-      {/* Rendered on <body>, above the app navbar (z-80), so the Back bar stays visible */}
-      {previewOpen &&
-        createPortal(
-          <div className="fixed inset-0 z-[100] flex flex-col bg-black/80">
-            <div className="flex flex-shrink-0 items-center justify-between border-b border-[#16373e] bg-[#1c474f] px-4 py-2.5 shadow-md">
-              <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => setPreviewOpen(false)}
-                  title="Back (Esc)"
-                  className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition-all hover:bg-white/20"
-                >
-                  <FiArrowLeft className="h-4 w-4 stroke-[2.5]" /> Back
-                </button>
-                <span className="text-xs font-bold tracking-wide text-white">Preview — {quote_no}</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleManualPDF}
-                  disabled={pdfLoading}
-                  className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition-all hover:bg-white/20 disabled:opacity-50"
-                >
-                  {pdfLoading ? (
-                    <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-t-transparent" />
-                  ) : (
-                    <FiDownload className="h-3.5 w-3.5 stroke-[2.5]" />
-                  )}
-                  {pdfLoading ? "Generating..." : "Download PDF"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIframeKey((prev) => prev + 1)}
-                  className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition-all hover:bg-white/20"
-                >
-                  <FiRotateCw className="h-3.5 w-3.5 stroke-[2.5]" /> Refresh
-                </button>
-              </div>
-            </div>
-            <div className="flex-1 overflow-auto bg-[#e6f4f5] p-4">
-              <iframe
-                ref={iframeRef}
-                srcDoc={previewHTML}
-                title="Full Preview"
-                onLoad={handlePreviewLoad}
-                className="mx-auto block w-full max-w-[850px] rounded-xl border-none bg-white shadow-2xl"
-                style={{ minHeight: "calc(100dvh - 80px)" }}
-              />
-            </div>
-          </div>,
-          document.body,
-        )}
     </div>
   );
 }

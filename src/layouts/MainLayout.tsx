@@ -1,5 +1,6 @@
 import { Outlet } from "react-router-dom";
 import Navbar from "../components/navbar/component/Navbar";
+import { PlanExpiredModal } from "../components/common/PlanExpiredModal";
 
 export default function MainLayout() {
   return (
@@ -8,6 +9,7 @@ export default function MainLayout() {
       <main className="relative flex-1 overflow-hidden bg-gray-50">
         <Outlet />
       </main>
+      <PlanExpiredModal />
     </div>
   );
 }

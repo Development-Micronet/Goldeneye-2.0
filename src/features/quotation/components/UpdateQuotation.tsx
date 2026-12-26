@@ -34,7 +34,6 @@ import {
   FiArrowLeft,
   FiPlus,
   FiRefreshCw,
-  FiEye,
   FiDownload,
   FiChevronLeft,
   FiChevronRight,
@@ -45,8 +44,6 @@ import {
   parseRange,
   validateStep0,
   validateStep1,
-  GEO_DATA,
-  COUNTRIES,
   CLS,
   STEPS,
   TODAY,
@@ -63,11 +60,13 @@ import {
 import { formatDate } from "../utils/dateHelpers";
 import { downloadAsPDF } from "../hooks/Usepdfdownload";
 import { useTechspecImages } from "../hooks/useTechspecImages";
-import { createPortal } from "react-dom";
-import { useEscapeToClose } from "../hooks/useEscapeToClose";
+import { clearDraft, getDraft, saveDraft, useDraftKey } from "../hooks/useQuotationDraft";
+import { useLocations } from "../hooks/useLocations";
+import { SearchSelect } from "../assets/Microcomponent/SearchSelect";
 import { useQuotationPermissions } from "../hooks/useQuotationPermissions";
 import { DiscountInput } from "../reusablecomponents/inputBox/DiscountInput";
 import ImageCard from "../assets/Microcomponent/ImageCard";
+import AttachmentRow from "../assets/Microcomponent/AttachmentRow";
 import GroupedProductEntryUpdate, {
   buildGroupKeyUpdate,
 } from "../reusablecomponents/Productentry/Groupedproductentryupdate";
@@ -143,7 +142,7 @@ function Toggle({ checked, onChange, label }: ToggleProps) {
           }`}
         />
       </div>
-      {label && <span className="text-xs font-bold text-[#2c6671]">{label}</span>}
+      {label && <span className="text-[13px] font-bold text-[#2c6671]">{label}</span>}
     </label>
   );
 }
@@ -160,21 +159,88 @@ function LoadingSkeleton() {
   );
 }
 
+/** The form fields of a quotation that comes from the API. */
+const fromQuotation = (data) => {
+  const discount = parseFloat(data.discount || 0);
+  return {
+    from_company: data.from_company ?? "Micronet Spacetech",
+    reference_no: data.reference_no ?? "",
+    reference_date: data.reference_date ?? YESTERDAY,
+    date: data.date ?? TODAY,
+    validity: data.validity ?? "30",
+    to_company: data.to_company ?? "",
+    receiver_company_authorized_person: data.receiver_company_authorized_person ?? "",
+    receiver_company_authorized_person_designation:
+      data.receiver_company_authorized_person_designation ?? "",
+    receiver_company_email: data.receiver_company_email ?? "",
+    address_line_1: data.street ?? "",
+    address_line_2: data.address_line_2 ?? "",
+    country: data.country ?? "India",
+    stateVal: data.state ?? "",
+    city: data.city ?? "",
+    postal_code: data.postal_code ?? "",
+    discountPct: discount,
+    discountEnabled: discount > 0,
+    enableborder: data.enableborder ?? false,
+    description: cleanDesc(data.description),
+    // Guards against null, undefined, empty string, or malformed data
+    terms_and_specifications: Array.isArray(data.terms_and_specifications)
+      ? data.terms_and_specifications.map((t) => ({
+          label: t.label ?? "",
+          text: t.text ?? "",
+          editable: t.editable ?? false,
+        }))
+      : [],
+    existingImages: Array.isArray(data.images)
+      ? data.images.map((img) => ({
+          id: img.id,
+          url: img.image?.url ?? "",
+          caption: img.captions ?? img.caption ?? "",
+          // Server-side files (already saved)
+          kml_file: img.kml_file ?? null,
+          html_file: img.html_file ?? null,
+          jpg_file: img.jpg_file ?? null,
+          // Pending local replacements (not yet uploaded)
+          new_kml_file: null,
+          new_html_file: null,
+          new_jpg_file: null,
+          _deleted: false,
+        }))
+      : [],
+    newImages: [],
+    attachKml: true,
+    attachHtml: true,
+    attachJpg: true,
+    allowfile: ["kml", "html", "jpg"],
+  };
+};
+
+/** Text to compare two sets of fields. Files by name, and without links that change each time. */
+const comparable = (fields: Record<string, any>) =>
+  JSON.stringify(fields, (key, value) => {
+    if (value instanceof File) return value.name;
+    return ["url", "dataUrl", "kml_file", "html_file", "jpg_file", "allowfile"].includes(key)
+      ? undefined
+      : value;
+  });
+
 // ─── Main Component ───────────────────────────────────────────────────────────
-const UpdateQuotation = () => {
+const UpdateQuotation = ({ onClear }: { onClear: () => void }) => {
   const { id: paramId } = useParams();
   const [searchParams] = useSearchParams();
   const id = paramId || searchParams.get("id");
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const iframeRef = useRef(null);
   const bodyRef = useRef(null);
+
+  // Unsaved changes are kept here when the user visits another page
+  const draftKey = useDraftKey(`update:${id}`);
+  // The fields as they are saved on the server, to know if the user changed something
+  const [savedFields, setSavedFields] = useState<string | null>(null);
 
   // ── Step & UI ──
   const [step, setStep] = useState<number>(0);
-  const [previewOpen, setPreviewOpen] = useState<boolean>(false);
   const { canEdit } = useQuotationPermissions();
-  const handlePreviewLoad = useEscapeToClose(previewOpen, () => setPreviewOpen(false));
   const [pdfLoading, setPdfLoading] = useState<boolean>(false);
   const [iframeKey, setIframeKey] = useState<number>(0);
 
@@ -266,14 +332,15 @@ const UpdateQuotation = () => {
   };
 
   // ── GST ──
-  const isInterState = stateVal !== "" && stateVal !== MAHARASHTRA;
+  // Outside India it is always IGST, also for countries without states
+  const isInterState =
+    (country !== "" && country !== "India") || (stateVal !== "" && stateVal !== MAHARASHTRA);
   const cgst_pct = isInterState ? 0 : 9;
   const sgst_pct = isInterState ? 0 : 9;
   const igst_pct = isInterState ? 18 : 0;
 
   // ── Geo cascading ──
-  const availableStates = country ? Object.keys(GEO_DATA[country] || {}).sort() : [];
-  const availableCities = country && stateVal ? (GEO_DATA[country]?.[stateVal] || []).sort() : [];
+  const locations = useLocations(country, stateVal);
 
   const gstBadge = isInterState
     ? "bg-amber-50 text-amber-700 border border-amber-200"
@@ -303,6 +370,80 @@ const UpdateQuotation = () => {
   // return the full axios response object. This handles both cases.
   const data = rawData?.data ?? rawData;
 
+  // ─── What the user can change on this page ─────────────────────────────────
+  const fields = {
+    from_company,
+    reference_no,
+    reference_date,
+    date,
+    validity,
+    to_company,
+    receiver_company_authorized_person,
+    receiver_company_authorized_person_designation,
+    receiver_company_email,
+    address_line_1,
+    address_line_2,
+    country,
+    stateVal,
+    city,
+    postal_code,
+    discountPct,
+    discountEnabled,
+    enableborder,
+    description,
+    terms_and_specifications,
+    existingImages,
+    newImages,
+    attachKml,
+    attachHtml,
+    attachJpg,
+    allowfile,
+  };
+
+  const fill = (values: typeof fields) => {
+    set_from_company(values.from_company);
+    set_reference_no(values.reference_no);
+    set_reference_date(values.reference_date);
+    set_date(values.date);
+    set_validity(values.validity);
+    set_to_company(values.to_company);
+    set_receiver_company_authorized_person(values.receiver_company_authorized_person);
+    set_receiver_company_authorized_person_designation(values.receiver_company_authorized_person_designation);
+    set_receiver_company_email(values.receiver_company_email);
+    set_address_line_1(values.address_line_1);
+    set_address_line_2(values.address_line_2);
+    setcountry(values.country);
+    setstateVal(values.stateVal);
+    setcity(values.city);
+    setpostal_code(values.postal_code);
+    setDiscountPct(values.discountPct);
+    setDiscountEnabled(values.discountEnabled);
+    setenableborder(values.enableborder);
+    setDescription(values.description);
+    set_terms_and_specifications(values.terms_and_specifications);
+    setExistingImages(values.existingImages);
+    setNewImages(values.newImages);
+    setAttachKml(values.attachKml);
+    setAttachHtml(values.attachHtml);
+    setAttachJpg(values.attachJpg);
+    setAllowfile(values.allowfile);
+  };
+
+  const hasChanges = savedFields !== null && comparable(fields) !== savedFields;
+
+  useEffect(() => {
+    if (savedFields === null) return;
+    if (hasChanges) saveDraft(draftKey, fields);
+    else clearDraft(draftKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftKey, savedFields, ...Object.values(fields)]);
+
+  const handleDiscard = () => {
+    if (!window.confirm("Discard your changes and go back to the saved quotation?")) return;
+    clearDraft(draftKey);
+    onClear();
+  };
+
   // ─── Populate form from fetched data ──────────────────────────────────────
   useEffect(() => {
     if (!data) return;
@@ -314,80 +455,25 @@ const UpdateQuotation = () => {
       images: data.images,
     });
 
+    const saved = fromQuotation(data);
+    setSavedFields(comparable(saved));
     set_quote_no(data.quote_no ?? "");
-    set_reference_no(data.reference_no ?? "");
-    set_reference_date(data.reference_date ?? YESTERDAY);
-    set_date(data.date ?? TODAY);
-    set_validity(data.validity ?? "30");
-
-    set_from_company(data.from_company ?? "Micronet Spacetech");
     set_from_company_authorized_person(data.authorized_name ?? "");
     set_from_company_email(data.from_company_email ?? "");
     set_from_company_address(data.from_company_address ?? "");
 
-    set_to_company(data.to_company ?? "");
-    set_receiver_company_authorized_person(data.receiver_company_authorized_person ?? "");
-    set_receiver_company_authorized_person_designation(
-      data.receiver_company_authorized_person_designation ?? "",
-    );
-    set_receiver_company_email(data.receiver_company_email ?? "");
+    const draft = getDraft(draftKey);
+    if (!draft) return fill(saved);
 
-    set_address_line_1(data.street ?? "");
-    set_address_line_2(data.address_line_2 ?? "");
-    setcountry(data.country ?? "India");
-    setstateVal(data.state ?? "");
-    setcity(data.city ?? "");
-    setpostal_code(data.postal_code ?? "");
-
-    const disc = parseFloat(data.discount || 0);
-    setDiscountPct(disc);
-    setDiscountEnabled(disc > 0);
-
-    setenableborder(data.enableborder ?? false);
-
-    setDescription(cleanDesc(data.description));
-
-    // FIX 1: Ensure terms_and_specifications is always an array of objects
-    // Guards against null, undefined, empty string, or malformed data
-    const rawTerms = data.terms_and_specifications;
-    if (Array.isArray(rawTerms) && rawTerms.length > 0) {
-      // Ensure each term has the expected shape
-      const sanitizedTerms = rawTerms.map((t) => ({
-        label: t.label ?? "",
-        text: t.text ?? "",
-        editable: t.editable ?? false,
-      }));
-      set_terms_and_specifications(sanitizedTerms);
-    } else {
-      set_terms_and_specifications([]);
-      if (rawTerms !== undefined && rawTerms !== null && !Array.isArray(rawTerms)) {
-        console.warn(
-          "[UpdateQuotation] terms_and_specifications had unexpected type:",
-          typeof rawTerms,
-          rawTerms,
-        );
-      }
-    }
-
-    // FIX 2: Existing images — initialize with all required fields
-    setExistingImages(
-      Array.isArray(data.images)
-        ? data.images.map((img) => ({
-            id: img.id,
-            url: img.image?.url ?? "",
-            caption: img.captions ?? img.caption ?? "",
-            // Server-side files (already saved)
-            kml_file: img.kml_file ?? null,
-            html_file: img.html_file ?? null,
-            jpg_file: img.jpg_file ?? null,
-            // Pending local replacements (not yet uploaded)
-            new_kml_file: null,
-            new_html_file: null,
-            new_jpg_file: null,
-            _deleted: false,
-          }))
-        : [],
-    );
+    // The user's changes win, but the image links must be the new ones
+    const link = new Map(saved.existingImages.map((img) => [img.id, img.url]));
+    fill({
+      ...draft,
+      existingImages: draft.existingImages.map((img) => ({
+        ...img,
+        url: link.get(img.id) ?? img.url,
+      })),
+    });
   }, [data]);
 
   // Auto-fill from_company fields when company changes
@@ -510,10 +596,6 @@ const UpdateQuotation = () => {
     metadata: {},
   });
 
-  useEffect(() => {
-    if (previewOpen && iframeRef.current) iframeRef.current.srcdoc = previewHTML;
-  }, [previewOpen, previewHTML]);
-
   // ─── Navigation ────────────────────────────────────────────────────────────
   const scrollTop = () => bodyRef.current?.scrollTo({ top: 0, behavior: "smooth" });
   const goStep = (n) => {
@@ -635,7 +717,8 @@ const UpdateQuotation = () => {
     mutationFn: (fd: FormData) => UpdateQuotationAPI(id!, fd),
     onSuccess: () => {
       toast.success("Quotation updated!");
-      setNewImages([]);
+      clearDraft(draftKey);
+      setSavedFields(null); // stop saving the draft
       queryClient.invalidateQueries({ queryKey: ["quotation", id] });
       queryClient.invalidateQueries({ queryKey: ["quotations"] });
       navigate("/quotation");
@@ -790,7 +873,7 @@ const UpdateQuotation = () => {
           <p className="font-bold text-red-700">Failed to load quotation</p>
           <button
             onClick={(e: React.MouseEvent<HTMLButtonElement>) => navigate(-1)}
-            className="bg-primary-600 hover:bg-primary-500 flex items-center gap-2 rounded-lg px-3 py-2 text-[11px] font-semibold text-white"
+            className="bg-primary-600 hover:bg-primary-500 flex items-center gap-2 rounded-lg px-3 py-2 text-[13px] font-semibold text-white"
           >
             <FiArrowLeft className="h-3 w-3" /> Go Back
           </button>
@@ -810,7 +893,7 @@ const UpdateQuotation = () => {
           <button
             type="button"
             onClick={() => navigate("/quotation")}
-            className="bg-primary-600 hover:bg-primary-500 flex items-center gap-2 rounded-lg px-3 py-2 text-[11px] font-semibold text-white"
+            className="bg-primary-600 hover:bg-primary-500 flex items-center gap-2 rounded-lg px-3 py-2 text-[13px] font-semibold text-white"
           >
             <FiArrowLeft className="h-3 w-3" /> Back to quotations
           </button>
@@ -837,7 +920,7 @@ const UpdateQuotation = () => {
               </div>
               <Field label="Company" required>
                 <select
-                  className="border-light-300 text-dark-700 focus:border-primary-400 focus:ring-primary-200 w-64 rounded border bg-white px-2 py-1 text-[11px] focus:ring-1 focus:outline-none"
+                  className="border-light-300 text-dark-700 focus:border-primary-400 focus:ring-primary-200 w-64 rounded border bg-white px-2 py-1 text-[13px] focus:ring-1 focus:outline-none"
                   value={from_company}
                   onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                     set_from_company(e.target.value)
@@ -860,7 +943,7 @@ const UpdateQuotation = () => {
                   <span className="inline-block h-2 w-2 rounded-full bg-emerald-500" />
                   To Company
                 </span>
-                <span className="text-light-400 text-[9px]">Client / Receiver details</span>
+                <span className="text-light-400 text-[11px]">Client / Receiver details</span>
               </div>
               <div className="mb-1.5 grid grid-cols-4 gap-x-2 gap-y-1.5">
                 <Field label="Company Name" required>
@@ -940,59 +1023,60 @@ const UpdateQuotation = () => {
                       }}
                       className="accent-primary-600 h-3 w-3"
                     />
-                    <span className="text-light-500 text-[9px]">Same as Line 1</span>
+                    <span className="text-light-500 text-[11px]">Same as Line 1</span>
                   </label>
                 </Field>
                 <Field label="Country" required>
-                  <select
-                    className={CLS.select}
+                  <SearchSelect
+                    label="Country"
                     value={country}
-                    onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
-                      setcountry(e.target.value);
+                    options={locations.countries}
+                    onChange={(val) => {
+                      setcountry(val);
                       setstateVal("");
                       setcity("");
                     }}
-                  >
-                    <option value="">Select</option>
-                    {COUNTRIES.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
+                    placeholder="Select"
+                  />
                 </Field>
                 <Field label="State" required>
-                  <select
-                    className={CLS.select}
+                  <SearchSelect
+                    label="State"
                     value={stateVal}
-                    disabled={!country}
-                    onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
-                      setstateVal(e.target.value);
+                    options={locations.states}
+                    onChange={(val) => {
+                      setstateVal(val);
                       setcity("");
                     }}
-                  >
-                    <option value="">{country ? "Select" : "— country first"}</option>
-                    {availableStates.map((s) => (
-                      <option key={s} value={s}>
-                        {s}
-                      </option>
-                    ))}
-                  </select>
+                    allowOther={locations.canTypeState}
+                    disabled={!country || locations.hasNoStates}
+                    placeholder={
+                      !country
+                        ? "— country first"
+                        : locations.hasNoStates
+                          ? "— no states"
+                          : locations.loadingStates
+                            ? "Loading..."
+                            : "Select"
+                    }
+                  />
                 </Field>
                 <Field label="City">
-                  <select
-                    className={CLS.select}
+                  <SearchSelect
+                    label="City"
+                    allowOther
                     value={city}
-                    disabled={!stateVal}
-                    onChange={(e: React.ChangeEvent<HTMLInputElement>) => setcity(e.target.value)}
-                  >
-                    <option value="">{stateVal ? "Select" : "— state first"}</option>
-                    {availableCities.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
+                    options={locations.cities}
+                    onChange={setcity}
+                    disabled={!stateVal && !locations.hasNoStates}
+                    placeholder={
+                      !stateVal && !locations.hasNoStates
+                        ? "— state first"
+                        : locations.loadingCities
+                          ? "Loading..."
+                          : "Select or type"
+                    }
+                  />
                 </Field>
                 <Field label="Postal Code">
                   <input
@@ -1009,7 +1093,7 @@ const UpdateQuotation = () => {
 
               {stateVal && (
                 <div
-                  className={`mt-2 flex items-center gap-1.5 rounded px-2 py-1 text-[9px] font-semibold ${gstBadge}`}
+                  className={`mt-2 flex items-center gap-1.5 rounded px-2 py-1 text-[11px] font-semibold ${gstBadge}`}
                 >
                   {isInterState
                     ? `⚡ Inter-state → IGST ${igst_pct}% applied`
@@ -1087,22 +1171,22 @@ const UpdateQuotation = () => {
                       value={discountPct}
                       onChange={setDiscountPct}
                     />
-                    <span className="text-dark-600 text-xs font-semibold">%</span>
+                    <span className="text-dark-600 text-[13px] font-semibold">%</span>
                     <span
-                      className={`${CLS.badge} rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs text-amber-700`}
+                      className={`${CLS.badge} rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-[13px] text-amber-700`}
                     >
                       Applied on base amount
                     </span>
                   </div>
                 )}
                 {!discountEnabled && (
-                  <span className="text-light-400 text-xs">Toggle on to add client discount</span>
+                  <span className="text-light-400 text-[13px]">Toggle on to add client discount</span>
                 )}
               </div>
 
               <div className="mt-3 flex flex-col gap-3">
                 <div className="flex items-center gap-2">
-                  <span className="text-dark-500 text-[10px] font-bold tracking-wide uppercase">
+                  <span className="text-dark-500 text-xs font-bold tracking-wide uppercase">
                     Attachments
                   </span>
                   <div className="border-light-200 flex-1 border-t" />
@@ -1123,13 +1207,19 @@ const UpdateQuotation = () => {
                         }}
                         className="accent-primary-600 h-3 w-3"
                       />
-                      <span className="text-dark-600 text-[10px] font-semibold">{label}</span>
+                      <span className="text-dark-600 text-xs font-semibold">{label}</span>
                     </label>
                   ))}
                 </div>
               </div>
             </div>
 
+          </>
+        )}
+
+        {/* ══════════════════════════════ STEP 1 — Products */}
+        {step === 1 && (
+          <>
             {/* PRODUCTS */}
             <div className={CLS.card}>
               <div className="mb-1.5 flex items-center justify-between">
@@ -1137,7 +1227,7 @@ const UpdateQuotation = () => {
                   <span className="inline-block h-2 w-2 rounded-full bg-orange-500" />
                   Products ({description.length})
                   {description.length > 0 && (
-                    <span className="text-light-500 ml-2 text-[9px] font-normal">
+                    <span className="text-light-500 ml-2 text-[11px] font-normal">
                       Grand Total:{" "}
                       <strong className="text-primary-700 font-black">
                         ₹ {fmtINR(grandTotal)}
@@ -1151,18 +1241,18 @@ const UpdateQuotation = () => {
                 <button
                   type="button"
                   onClick={addRow}
-                  className="bg-primary-600 hover:bg-primary-500 flex items-center gap-1 rounded px-2.5 py-1 text-[10px] font-semibold text-white"
+                  className="bg-primary-600 hover:bg-primary-500 flex items-center gap-1 rounded px-2.5 py-1 text-xs font-semibold text-white"
                 >
                   <FiPlus className="h-3 w-3" /> Add Row
                 </button>
               </div>
 
               {description.length === 0 ? (
-                <div className="border-light-200 text-light-400 rounded border-2 border-dashed py-6 text-center text-[11px]">
+                <div className="border-light-200 text-light-400 rounded border-2 border-dashed py-6 text-center text-[13px]">
                   No products. Click <strong>Add Row</strong> to add items.
                 </div>
               ) : (
-                <div className="space-y-2 overflow-y-auto pr-1" style={{ maxHeight: "520px" }}>
+                <div className="space-y-3">
                   {(() => {
                     const groupMap = new Map();
                     description.forEach((item, idx) => {
@@ -1194,8 +1284,8 @@ const UpdateQuotation = () => {
           </>
         )}
 
-        {/* ══════════════════════════════ STEP 1 — Images + Terms */}
-        {step === 1 && (
+        {/* ══════════════════════════════ STEP 2 — Images + Terms */}
+        {step === 2 && (
           <div className="space-y-2">
             {/* Existing Images */}
             {existingImages.length > 0 && (
@@ -1205,197 +1295,102 @@ const UpdateQuotation = () => {
                     <span className="inline-block h-2 w-2 rounded-full bg-blue-500" />
                     Existing Images ({existingImages.filter((i) => !i._deleted).length} active)
                   </span>
-                  <span className="text-light-400 text-[9px]">
+                  <span className="text-light-400 text-[11px]">
                     {existingImages.filter((i) => i._deleted).length} marked for deletion
                   </span>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-6">
                   {existingImages.map((img) => (
                     <div
                       key={img.id}
-                      className={`group relative overflow-hidden rounded-lg border transition-all ${
+                      className={`overflow-hidden rounded-xl border shadow-sm transition-all ${
                         img._deleted
                           ? "border-red-300 opacity-40"
-                          : "border-light-200 hover:shadow-md"
+                          : "border-gray-200 hover:shadow-md"
                       }`}
                     >
-                      <img
-                        src={img.url}
-                        alt={img.caption}
-                        className="h-20 w-full object-cover"
-                        onError={(e) => {
-                          e.target.style.display = "none";
-                          e.target.nextSibling?.classList?.remove("hidden");
-                        }}
-                      />
-                      <div className="bg-light-200 text-light-500 flex hidden h-20 w-full items-center justify-center text-[9px]">
-                        No preview
-                      </div>
+                      {/* Only the image: a layer over the whole card would block the fields below it */}
+                      <div className="group relative">
+                        <img
+                          src={img.url}
+                          alt={img.caption}
+                          className="h-32 w-full object-cover"
+                          onError={(e) => {
+                            e.target.style.display = "none";
+                            e.target.nextSibling?.classList?.remove("hidden");
+                          }}
+                        />
+                        <div className="bg-light-200 text-light-500 flex hidden h-32 w-full items-center justify-center text-[11px]">
+                          No preview
+                        </div>
 
-                      <div className="absolute inset-0 flex items-center justify-center gap-2 bg-black/40 opacity-0 transition-opacity group-hover:opacity-100">
-                        {img._deleted ? (
-                          <button
-                            type="button"
-                            onClick={(e: React.MouseEvent<HTMLButtonElement>) =>
-                              restoreImage(img.id)
-                            }
-                            className="rounded-full bg-green-500 p-1.5 text-white hover:bg-green-600"
-                          >
-                            <FiCheck className="h-3 w-3" />
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={(e: React.MouseEvent<HTMLButtonElement>) =>
-                              markDeleted(img.id)
-                            }
-                            className="rounded-full bg-red-500 p-1.5 text-white hover:bg-red-600"
-                          >
-                            <FiTrash2 className="h-3 w-3" />
-                          </button>
+                        <div className="absolute inset-0 flex items-center justify-center gap-2 bg-black/40 opacity-0 transition-opacity group-hover:opacity-100">
+                          {img._deleted ? (
+                            <button
+                              type="button"
+                              onClick={(e: React.MouseEvent<HTMLButtonElement>) =>
+                                restoreImage(img.id)
+                              }
+                              className="rounded-full bg-green-500 p-1.5 text-white hover:bg-green-600"
+                            >
+                              <FiCheck className="h-3 w-3" />
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={(e: React.MouseEvent<HTMLButtonElement>) =>
+                                markDeleted(img.id)
+                              }
+                              className="rounded-full bg-red-500 p-1.5 text-white hover:bg-red-600"
+                            >
+                              <FiTrash2 className="h-3 w-3" />
+                            </button>
+                          )}
+                        </div>
+
+                        {img._deleted && (
+                          <span className="absolute top-1 left-1 rounded bg-red-600 px-1 text-[11px] font-bold text-white">
+                            DEL
+                          </span>
                         )}
                       </div>
 
-                      {img._deleted && (
-                        <span className="absolute top-1 left-1 rounded bg-red-600 px-1 text-[8px] font-bold text-white">
-                          DEL
-                        </span>
-                      )}
-
-                      <div className="space-y-1.5 p-1.5">
+                      <div className="space-y-2 p-2">
                         <input
                           value={img.caption || ""}
                           placeholder="Caption…"
                           disabled={img._deleted}
-                          className={`${CLS.input} w-full text-[9px]`}
+                          className={`${CLS.input} w-full text-[11px]`}
                           onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                             updateExistingCaption(img.id, e.target.value)
                           }
                         />
 
-                        {/* FIX 2: Supporting files per existing image — mutually exclusive conditions */}
-                        {["kml", "html", "jpg"].map((type) => {
-                          const serverFile = img[`${type}_file`];
-                          const newFile = img[`new_${type}_file`];
-                          const label = type === "jpg" ? "Image" : type.toUpperCase();
-                          const colorMap = {
-                            kml: {
-                              bg: "bg-green-50",
-                              border: "border-green-200",
-                              text: "text-green-700",
-                            },
-                            html: {
-                              bg: "bg-blue-50",
-                              border: "border-blue-200",
-                              text: "text-blue-700",
-                            },
-                            jpg: {
-                              bg: "bg-purple-50",
-                              border: "border-purple-200",
-                              text: "text-purple-700",
-                            },
-                          };
-                          const c = colorMap[type];
-                          const accept =
-                            type === "kml"
-                              ? ".kml,.kmz"
-                              : type === "html"
-                                ? ".html,.htm"
-                                : "image/*";
-
-                          return (
-                            <div
-                              key={type}
-                              className={`rounded border ${c.border} ${c.bg} px-1.5 py-1`}
-                            >
-                              <div className="flex items-center justify-between gap-1">
-                                <span className={`text-[9px] font-bold uppercase ${c.text}`}>
-                                  {label}
-                                </span>
-
-                                <div className="flex items-center gap-1">
-                                  {/* CASE 1: New replacement file is staged (pending upload) */}
-                                  {newFile ? (
-                                    <>
-                                      <span
-                                        className={`text-[9px] font-semibold ${c.text} max-w-[70px] truncate`}
-                                        title={newFile.name}
-                                      >
-                                        ✓{" "}
-                                        {newFile.name.length > 10
-                                          ? newFile.name.slice(0, 10) + "…"
-                                          : newFile.name}
-                                      </span>
-                                      <button
-                                        type="button"
-                                        onClick={(e: React.MouseEvent<HTMLButtonElement>) =>
-                                          detachFileFromExisting(img.id, type)
-                                        }
-                                        className="text-red-400 hover:text-red-600"
-                                        title="Cancel replacement"
-                                      >
-                                        <FiX className="h-2.5 w-2.5" />
-                                      </button>
-                                    </>
-                                  ) : serverFile?.url ? (
-                                    /* CASE 2: File exists on server, no pending replacement */
-                                    <>
-                                      <a
-                                        href={serverFile.url}
-                                        target="_blank"
-                                        rel="noreferrer"
-                                        className={`text-[9px] ${c.text} underline`}
-                                      >
-                                        View
-                                      </a>
-                                      {!img._deleted && (
-                                        /* Replace button — picking a file moves us to CASE 1 */
-                                        <label
-                                          className={`cursor-pointer text-[8px] font-bold ${c.text} hover:opacity-70`}
-                                          title={`Replace ${label}`}
-                                        >
-                                          ↺
-                                          <input
-                                            type="file"
-                                            className="hidden"
-                                            accept={accept}
-                                            onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
-                                              const file = e.target.files?.[0];
-                                              if (file) attachFileToExisting(img.id, file, type);
-                                              // Reset input so same file can be re-selected
-                                              e.target.value = "";
-                                            }}
-                                          />
-                                        </label>
-                                      )}
-                                    </>
-                                  ) : !img._deleted ? (
-                                    /* CASE 3: No server file, not deleted → allow adding */
-                                    <label
-                                      className={`flex cursor-pointer items-center gap-0.5 text-[9px] font-bold ${c.text} hover:opacity-70`}
-                                    >
-                                      <FiUploadCloud className="h-2.5 w-2.5" /> Add
-                                      <input
-                                        type="file"
-                                        className="hidden"
-                                        accept={accept}
-                                        onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
-                                          const file = e.target.files?.[0];
-                                          if (file) attachFileToExisting(img.id, file, type);
-                                          e.target.value = "";
-                                        }}
-                                      />
-                                    </label>
-                                  ) : (
-                                    /* CASE 4: No server file + deleted */
-                                    <span className="text-light-400 text-[9px]">—</span>
-                                  )}
-                                </div>
-                              </div>
-                            </div>
-                          );
-                        })}
+                        {/* A new file is uploaded on save and replaces the saved one */}
+                        <div className="divide-y divide-gray-100 rounded-md border border-gray-200">
+                          {(["kml", "html", "jpg"] as const).map((type) => {
+                            const newFile = img[`new_${type}_file`];
+                            const savedUrl = img[`${type}_file`]?.url;
+                            const savedName =
+                              savedUrl &&
+                              (img[`${type}_file`].name ||
+                                decodeURIComponent(savedUrl.split("?")[0].split("/").pop()));
+                            return (
+                              <AttachmentRow
+                                key={type}
+                                type={type}
+                                name={newFile?.name ?? savedName}
+                                url={newFile ? undefined : savedUrl}
+                                disabled={img._deleted}
+                                onPick={(file) => attachFileToExisting(img.id, file, type)}
+                                onRemove={
+                                  newFile && (() => detachFileFromExisting(img.id, type))
+                                }
+                              />
+                            );
+                          })}
+                        </div>
                       </div>
                     </div>
                   ))}
@@ -1410,7 +1405,7 @@ const UpdateQuotation = () => {
                   <span className="bg-primary-600 inline-block h-2 w-2 rounded-full" />
                   New Images ({newImages.length})
                 </span>
-                <label className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#2c6671] px-4 py-2 text-xs font-bold text-white shadow-md transition-all hover:bg-[#204e57]">
+                <label className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#2c6671] px-4 py-2 text-[13px] font-bold text-white shadow-md transition-all hover:bg-[#204e57]">
                   <FiUploadCloud className="h-4 w-4" /> Upload
                   <input
                     type="file"
@@ -1433,7 +1428,7 @@ const UpdateQuotation = () => {
                   className="group flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-[#2c6671]/40 bg-[#2c6671]/5 py-10 text-center transition-all duration-200 hover:border-[#2c6671] hover:bg-[#2c6671]/15"
                 >
                   <FiUploadCloud className="h-8 w-8 text-[#2c6671] transition-transform duration-200 group-hover:scale-110" />
-                  <p className="text-xs font-bold text-[#2c6671]">Click or drag new images here</p>
+                  <p className="text-[13px] font-bold text-[#2c6671]">Click or drag new images here</p>
                   <input
                     type="file"
                     multiple
@@ -1445,7 +1440,7 @@ const UpdateQuotation = () => {
                   />
                 </label>
               ) : (
-                <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-6">
                   {newImages.map((img, i) => (
                     <ImageCard
                       key={i}
@@ -1470,7 +1465,7 @@ const UpdateQuotation = () => {
                 <span className={CLS.sectionTitle}>
                   Terms & Conditions
                   {/* FIX 1 DEBUG: Show count so you can verify data loaded */}
-                  <span className="text-light-400 ml-2 text-[9px] font-normal">
+                  <span className="text-light-400 ml-2 text-[11px] font-normal">
                     ({terms_and_specifications.length} terms)
                   </span>
                 </span>
@@ -1483,17 +1478,17 @@ const UpdateQuotation = () => {
 
               {/* If terms didn't load, show a helpful message */}
               {terms_and_specifications.length === 0 && (
-                <div className="rounded border border-dashed border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-700">
+                <div className="rounded border border-dashed border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-700">
                   No terms loaded. Check the browser console for API data shape details.
                 </div>
               )}
 
               {editMode && terms_and_specifications.length > 0 && (
                 <div className="mb-3 rounded-md border bg-gray-50 p-2">
-                  <div className="mb-1 text-xs text-gray-500">Select terms to edit</div>
+                  <div className="mb-1 text-[13px] text-gray-500">Select terms to edit</div>
                   <div className="flex flex-wrap gap-3">
                     {terms_and_specifications.map((term, i) => (
-                      <label key={i} className="flex cursor-pointer items-center gap-1 text-xs">
+                      <label key={i} className="flex cursor-pointer items-center gap-1 text-[13px]">
                         <input
                           type="checkbox"
                           checked={term.editable || false}
@@ -1533,31 +1528,19 @@ const UpdateQuotation = () => {
           </div>
         )}
 
-        {/* ══════════════════════════════ STEP 2 — Preview & Submit */}
-        {step === 2 && (
+        {/* ══════════════════════════════ STEP 3 — Preview & Submit */}
+        {step === 3 && (
           <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gray-200 bg-white px-4 py-2.5 shadow-xs">
-              <span className="text-xs font-bold tracking-wider text-[#2c6671] uppercase">
+              <span className="text-[13px] font-bold tracking-wider text-[#2c6671] uppercase">
                 Review before updating
               </span>
               <div className="flex flex-wrap items-center gap-2">
-                <Toggle
-                  checked={enableborder}
-                  label="Add border"
-                  onChange={() => setenableborder((p) => !p)}
-                />
-                <button
-                  type="button"
-                  onClick={() => setPreviewOpen(true)}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3.5 py-1.5 text-xs font-bold text-[#2c6671] shadow-xs transition-all hover:bg-gray-50"
-                >
-                  <FiEye className="h-3.5 w-3.5 stroke-[2.5]" /> Preview
-                </button>
                 <button
                   type="button"
                   onClick={handleManualPDF}
                   disabled={pdfLoading}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3.5 py-1.5 text-xs font-bold text-[#2c6671] shadow-xs transition-all hover:bg-gray-50 disabled:opacity-50"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3.5 py-1.5 text-[13px] font-bold text-[#2c6671] shadow-xs transition-all hover:bg-gray-50 disabled:opacity-50"
                 >
                   {pdfLoading ? (
                     <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-[#2c6671] border-t-transparent" />
@@ -1570,7 +1553,7 @@ const UpdateQuotation = () => {
                   type="button"
                   onClick={fetchSpecification}
                   disabled={isFetchingSpecs}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3.5 py-1.5 text-xs font-bold text-[#2c6671] shadow-xs transition-all hover:bg-gray-50 disabled:opacity-50"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3.5 py-1.5 text-[13px] font-bold text-[#2c6671] shadow-xs transition-all hover:bg-gray-50 disabled:opacity-50"
                 >
                   {isFetchingSpecs ? (
                     <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-[#2c6671] border-t-transparent" />
@@ -1582,7 +1565,7 @@ const UpdateQuotation = () => {
                 <button
                   type="button"
                   onClick={() => setIframeKey((p) => p + 1)}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3.5 py-1.5 text-xs font-bold text-[#2c6671] shadow-xs transition-all hover:bg-gray-50"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3.5 py-1.5 text-[13px] font-bold text-[#2c6671] shadow-xs transition-all hover:bg-gray-50"
                 >
                   <FiRefreshCw className="h-3.5 w-3.5 stroke-[2.5]" /> Refresh
                 </button>
@@ -1590,7 +1573,7 @@ const UpdateQuotation = () => {
                   type="button"
                   onClick={handleSubmit}
                   disabled={mutation.isLoading}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#2c6671] px-4 py-1.5 text-xs font-bold text-white shadow-md transition-all hover:bg-[#204e57] disabled:opacity-50"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#2c6671] px-4 py-1.5 text-[13px] font-bold text-white shadow-md transition-all hover:bg-[#204e57] disabled:opacity-50"
                 >
                   {mutation.isLoading ? (
                     <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-t-transparent" />
@@ -1618,14 +1601,25 @@ const UpdateQuotation = () => {
 
       {/* ── Sticky bottom nav ── */}
       <div className="z-20 flex flex-shrink-0 items-center justify-between border-t border-gray-200 bg-white px-4 py-2.5 shadow-[0_-2px_10px_rgba(0,0,0,0.06)]">
-        <button
-          type="button"
-          onClick={goBack}
-          disabled={step === 0}
-          className="flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-4 py-2 text-xs font-bold text-[#2c6671] shadow-xs transition-all hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          <FiChevronLeft className="h-4 w-4 stroke-[2.5]" /> Back
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={goBack}
+            disabled={step === 0}
+            className="flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-4 py-2 text-[13px] font-bold text-[#2c6671] shadow-xs transition-all hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <FiChevronLeft className="h-4 w-4 stroke-[2.5]" /> Back
+          </button>
+          {hasChanges && (
+            <button
+              type="button"
+              onClick={handleDiscard}
+              className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-2 text-[13px] font-bold text-red-600 shadow-xs transition-all hover:bg-red-50"
+            >
+              <FiTrash2 className="h-3.5 w-3.5" /> Discard changes
+            </button>
+          )}
+        </div>
         <div className="flex items-center gap-1.5">
           {STEPS.map((_, i) => (
             <button
@@ -1646,7 +1640,7 @@ const UpdateQuotation = () => {
           <button
             type="button"
             onClick={goNext}
-            className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#2c6671] px-5 py-2 text-xs font-bold text-white shadow-md transition-all hover:bg-[#204e57]"
+            className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#2c6671] px-5 py-2 text-[13px] font-bold text-white shadow-md transition-all hover:bg-[#204e57]"
           >
             Next <FiChevronRight className="h-4 w-4 stroke-[2.5]" />
           </button>
@@ -1655,7 +1649,7 @@ const UpdateQuotation = () => {
             type="button"
             onClick={handleSubmit}
             disabled={mutation.isLoading}
-            className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#2c6671] px-5 py-2 text-xs font-bold text-white shadow-md transition-all hover:bg-[#204e57] disabled:opacity-50"
+            className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#2c6671] px-5 py-2 text-[13px] font-bold text-white shadow-md transition-all hover:bg-[#204e57] disabled:opacity-50"
           >
             {mutation.isLoading ? (
               <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-t-transparent" />
@@ -1666,60 +1660,6 @@ const UpdateQuotation = () => {
           </button>
         )}
       </div>
-
-      {/* ── Full-screen preview modal ── */}
-      {/* Rendered on <body>, above the app navbar (z-80), so the Back bar stays visible */}
-      {previewOpen &&
-        createPortal(
-          <div className="fixed inset-0 z-[100] flex flex-col bg-black/80">
-            <div className="flex flex-shrink-0 items-center justify-between border-b border-[#16373e] bg-[#1c474f] px-4 py-2.5 shadow-md">
-              <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => setPreviewOpen(false)}
-                  title="Back (Esc)"
-                  className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition-all hover:bg-white/20"
-                >
-                  <FiArrowLeft className="h-4 w-4 stroke-[2.5]" /> Back
-                </button>
-                <span className="text-xs font-bold tracking-wide text-white">Preview — {quote_no}</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleManualPDF}
-                  disabled={pdfLoading}
-                  className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition-all hover:bg-white/20 disabled:opacity-50"
-                >
-                  {pdfLoading ? (
-                    <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-t-transparent" />
-                  ) : (
-                    <FiDownload className="h-3.5 w-3.5 stroke-[2.5]" />
-                  )}
-                  {pdfLoading ? "Generating..." : "Download PDF"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIframeKey((p) => p + 1)}
-                  className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition-all hover:bg-white/20"
-                >
-                  <FiRefreshCw className="h-3.5 w-3.5 stroke-[2.5]" /> Refresh
-                </button>
-              </div>
-            </div>
-            <div className="flex-1 overflow-auto bg-[#e6f4f5] p-4">
-              <iframe
-                ref={iframeRef}
-                srcDoc={previewHTML}
-                title="Full Preview"
-                onLoad={handlePreviewLoad}
-                className="mx-auto block w-full max-w-[850px] rounded-xl border-none bg-white shadow-2xl"
-                style={{ minHeight: "calc(100dvh - 80px)" }}
-              />
-            </div>
-          </div>,
-          document.body,
-        )}
     </div>
   );
 };

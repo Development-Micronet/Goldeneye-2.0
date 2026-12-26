@@ -78,7 +78,7 @@ const PlanRoute: React.FC<PlanRouteProps> = ({ children, requiredService }) => {
   const user = useAuthStore((state) => state.user);
   const { hasService, isSuperAdmin } = useAllowedServices();
   const plan = usePlanStore((state) => state.plan);
-  const { data: planData, isLoading: isPlanLoading } = useMyPlan();
+  const { data: planData, isLoading: isPlanLoading, isFetching: isPlanFetching } = useMyPlan();
 
   if (isArchiveAndGeo3dOnlyUser(user)) {
     return <Navigate to="/data" replace />;
@@ -92,7 +92,7 @@ const PlanRoute: React.FC<PlanRouteProps> = ({ children, requiredService }) => {
   const hasAccess = hasService(requiredService);
 
   // After a refresh the plan is still loading (or not yet in the store); wait before denying.
-  if (!hasAccess && (isPlanLoading || (planData && !plan))) {
+  if (!hasAccess && (isPlanLoading || isPlanFetching || (planData && !plan))) {
     return (
       <div className="flex h-full items-center justify-center" role="status" aria-label="Loading">
         <span className="border-primary h-8 w-8 animate-spin rounded-full border-4 border-t-transparent" />

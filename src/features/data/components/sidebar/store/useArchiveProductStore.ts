@@ -1,8 +1,11 @@
 import { create } from "zustand";
 import type { ProductFeature } from "../Models/product.types";
+import type { ProductSearchPayload } from "../api/product.service";
 
 export interface SelectedArchiveProduct {
   id: string;
+  /** Area id + product id, because the same picture can be ordered for two areas. */
+  archiveKey: string;
   name: string;
   imageUrl: string;
   wmts_url?: string;
@@ -25,13 +28,21 @@ interface ArchiveProductStore {
   selectedProducts: SelectedArchiveProduct[];
   visibleProducts: SelectedArchiveProduct[];
   loadingProductIds: string[];
+  /** Unselected since the list was opened. "Add Quotation Item" removes them from the quotation. */
+  unselectedKeys: string[];
+  /** Kept here, not in the panel, so the list has the same order after visiting another page. */
+  sortBy: ProductSearchPayload["sortBy"];
 
+  setSortBy: (sortBy: ProductSearchPayload["sortBy"]) => void;
+  /** Selects products that are in the quotation, except the ones the user has unselected. */
+  selectFromQuotation: (products: SelectedArchiveProduct[]) => void;
   addProduct: (product: SelectedArchiveProduct) => void;
   removeProduct: (id: string) => void;
 
   toggleProduct: (product: SelectedArchiveProduct) => void;
 
   selectAllProducts: (products: SelectedArchiveProduct[]) => void;
+  unselectAllProducts: () => void;
   clearProducts: () => void;
 
   toggleVisibility: (product: SelectedArchiveProduct) => void;
@@ -49,6 +60,24 @@ export const useArchiveProductStore = create<ArchiveProductStore>((set, get) => 
   selectedProducts: [],
   visibleProducts: [],
   loadingProductIds: [],
+  unselectedKeys: [],
+  sortBy: "-date", // "Default (Date & Cloud)"
+
+  setSortBy: (sortBy) => set({ sortBy }),
+
+  selectFromQuotation: (products) =>
+    set((state) => {
+      const skip = new Set([
+        ...state.unselectedKeys,
+        ...state.selectedProducts.map((p) => p.archiveKey),
+      ]);
+      return {
+        selectedProducts: [
+          ...state.selectedProducts,
+          ...products.filter((p) => !skip.has(p.archiveKey)),
+        ],
+      };
+    }),
 
   addProduct: (product) =>
     set((state) => ({
@@ -71,6 +100,10 @@ export const useArchiveProductStore = create<ArchiveProductStore>((set, get) => 
           ? state.selectedProducts.filter((x) => x.id !== product.id)
           : [...state.selectedProducts, product],
 
+        unselectedKeys: exists
+          ? [...state.unselectedKeys, product.archiveKey]
+          : state.unselectedKeys.filter((key) => key !== product.archiveKey),
+
         visibleProducts: exists
           ? state.visibleProducts.filter((x) => x.id !== product.id)
           : state.visibleProducts,
@@ -82,10 +115,23 @@ export const useArchiveProductStore = create<ArchiveProductStore>((set, get) => 
     }),
 
   selectAllProducts: (products) =>
-    set({
-      selectedProducts: products,
+    set((state) => {
+      const keys = new Set(products.map((p) => p.archiveKey));
+      return {
+        selectedProducts: products,
+        unselectedKeys: state.unselectedKeys.filter((key) => !keys.has(key)),
+      };
     }),
 
+  unselectAllProducts: () =>
+    set((state) => ({
+      selectedProducts: [],
+      unselectedKeys: [...state.unselectedKeys, ...state.selectedProducts.map((p) => p.archiveKey)],
+      visibleProducts: [],
+      loadingProductIds: [],
+    })),
+
+  // The list is loaded again. What the user unselected is kept.
   clearProducts: () =>
     set({
       selectedProducts: [],

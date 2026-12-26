@@ -2057,7 +2057,7 @@ export default function MapView() {
     }
   }, [isSpecialCategoryUser, setMaxZoom]);
 
-  const prevAoiCountRef = useRef(0);
+  const prevAoiCountRef = useRef<number | null>(null);
 
   useEffect(() => {
     const aoiTypes = ["Polygon", "Box", "Point", "Coordinates", "Bound Coordinates"];
@@ -2065,8 +2065,13 @@ export default function MapView() {
       (layer) => aoiTypes.includes(layer.type) && !layer.label.startsWith("Orbit:"),
     );
 
+    // Back from another page: these areas are not new, so keep the one that was selected
+    const selectedId = useSelectedAOIStore.getState().selectedAOIId;
+    const keepSelected =
+      prevAoiCountRef.current === null && aoiLayers.some((layer) => layer.id === selectedId);
+
     // Only auto-select if a new drawn layer has been added (count increased)
-    if (aoiLayers.length > prevAoiCountRef.current) {
+    if (!keepSelected && aoiLayers.length > (prevAoiCountRef.current ?? 0)) {
       const latestAOI = aoiLayers[aoiLayers.length - 1];
       setSelectedAOI(latestAOI.id);
     }

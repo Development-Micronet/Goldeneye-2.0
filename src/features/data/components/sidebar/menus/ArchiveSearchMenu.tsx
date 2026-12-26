@@ -25,6 +25,7 @@ import { useMapStore } from "../../../store/useMapStore";
 import { usePinnedProductStore } from "../../../hooks/usePinnedProductStore";
 import { useSelectedAOIStore } from "../../../hooks/useSelectedAOIStore";
 import { useLayersStore } from "../../../../../store/useLayersStore";
+import { useQuotationItemStore } from "../../../../quotation/mystore/features/useQuotationItemStore";
 import {
   exportCSV,
   exportHTML,
@@ -182,7 +183,6 @@ export const ArchiveSearchMenu: React.FC = () => {
   const isAirbus = effectiveProvider === "airbus";
 
   const [currentpage, setcurrentpage] = useState(1);
-  const [sortBy, setSortBy] = useState<SortOption>("+date");
   const [open, setOpen] = useState(false);
 
   // The product whose order criteria are open. Set by the card's cart button.
@@ -190,9 +190,13 @@ export const ArchiveSearchMenu: React.FC = () => {
   const isCartHidden = useIsCartHidden();
 
   const {
+    sortBy,
+    setSortBy,
     selectedProducts,
+    selectFromQuotation,
     toggleProduct,
     selectAllProducts,
+    unselectAllProducts,
     clearProducts,
     isSelected,
     toggleVisibility,
@@ -391,7 +395,10 @@ export const ArchiveSearchMenu: React.FC = () => {
   }, [searchKey, clearProducts]);
 
   const mappedProducts: SelectedArchiveProduct[] =
-    products?.features.map((item) => toArchiveProduct(item, provider)) ?? [];
+    products?.features.map((item) => ({
+      ...toArchiveProduct(item, provider),
+      archiveKey: `${selectedAOIId}|${item.id}`,
+    })) ?? [];
 
   const allSelected =
     mappedProducts.length > 0 && mappedProducts.every((product) => isSelected(product.id));
@@ -400,7 +407,7 @@ export const ArchiveSearchMenu: React.FC = () => {
     selectedProducts.length > 0 && selectedProducts.every((product) => isVisible(product.id));
 
   const handleSelectAll = () => {
-    if (allSelected) clearProducts();
+    if (allSelected) unselectAllProducts();
     else selectAllProducts(mappedProducts);
   };
 
@@ -521,6 +528,20 @@ export const ArchiveSearchMenu: React.FC = () => {
       }
     }
   }, [mappedProducts, isPending, selectAllProducts, showSelectedProducts]);
+
+  // Products that are in the quotation stay selected when the list is loaded again
+  useEffect(() => {
+    if (!products) return;
+
+    const { quotationItem } = useQuotationItemStore.getState();
+    const inQuotation = new Set(quotationItem.map((row) => row.archiveKey));
+    selectFromQuotation(mappedProducts.filter((product) => inQuotation.has(product.archiveKey)));
+    // Only when the loaded results change
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [products]);
+
+  // Closing the list without "Add Quotation Item" leaves the quotation as it was
+  useEffect(() => () => useArchiveProductStore.setState({ unselectedKeys: [] }), []);
 
   if (!aoi) {
     return (
