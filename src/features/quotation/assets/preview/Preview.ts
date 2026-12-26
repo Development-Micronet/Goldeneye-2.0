@@ -254,6 +254,16 @@ export function groupItems(items) {
 
   return groups;
 }
+/** "ARCHIVAL · MONO". A mode in the name wins, because the user can type it there. */
+export function productTypeLabel(item) {
+  const task = /tasking/i.test(item.task_type ?? "") ? "TASKING" : "ARCHIVAL";
+  const mode = [item.item, item.acquisition_mode]
+    .map((text) => String(text ?? "").match(/tri[-_\s]?stereo|stereo|\bmono\b/i)?.[0])
+    .find(Boolean);
+  if (!mode) return task;
+  return `${task} · ${mode.toUpperCase().replace(/[^A-Z]/g, "")}`;
+}
+
 function partLabel(index) {
   const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
   if (index < 26) return letters[index];
@@ -285,7 +295,7 @@ function renderProductRow({ item, fmt, rowIndex, minArchivalArea = 25, pal, isWh
 
   return `<tr>
     <td style="${cell}text-align:center;">${rowIndex + 1}</td>
-    <td style="${cell}">${item.item || "—"}</td>
+    <td style="${cell}">${item.item || "—"} <span style="font-size:7px;font-weight:600;letter-spacing:0.3px;white-space:nowrap;margin-left:4px;color:${pal.labelText};">${productTypeLabel(item)}</span></td>
     <td style="${cell}text-align:center;">${item.unit || "—"}</td>
     <td style="${cell}text-align:right;">₹ ${fmt(parseFloat(item.price) || 0)}</td>
     <td style="${cell}text-align:center;">${item.area || "—"}</td>

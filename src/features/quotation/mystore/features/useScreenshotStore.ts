@@ -8,9 +8,13 @@ interface ScreenshotStore {
   captureScreenshot: () => Promise<{
     meta: { requestStatus: "fulfilled" | "rejected" };
     payload?: { base64: string; timestamp: number };
+    /** The user clicked Cancel in the browser's "see this tab?" question */
+    cancelled?: boolean;
   }>;
   clearScreenshot: () => void;
 }
+
+class ScreenshotCancelled extends Error {}
 
 const captureMapCanvas = (): string | null => {
   try {
@@ -103,7 +107,11 @@ const captureWithDisplayMedia = async (): Promise<string | null> => {
     stream.getTracks().forEach((track) => track.stop());
 
     return canvas.toDataURL("image/png");
-  } catch (e) {
+  } catch (e: any) {
+    // The same error is also given when the computer blocks screen capture: that is not a Cancel
+    if (e?.name === "NotAllowedError" && !/system|policy/i.test(e.message)) {
+      throw new ScreenshotCancelled();
+    }
     console.error("DisplayMedia capture fallback error:", e);
     return null;
   }
@@ -137,6 +145,10 @@ export const useScreenshotStore = create<ScreenshotStore>((set) => ({
       set({ base64, timestamp: payload.timestamp, loading: false, error: null });
       return { meta: { requestStatus: "fulfilled" }, payload };
     } catch (err: any) {
+      if (err instanceof ScreenshotCancelled) {
+        set({ loading: false });
+        return { meta: { requestStatus: "rejected" }, cancelled: true };
+      }
       console.error("Screenshot capture error:", err);
       set({ loading: false, error: err?.message || "Screenshot failed" });
       return { meta: { requestStatus: "rejected" } };

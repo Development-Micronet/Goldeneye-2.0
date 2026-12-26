@@ -109,6 +109,7 @@ const normalizeDescItem = (item) => ({
   angle: item.angle ?? "",
   date: item.date ?? "",
   task_type: item.task_type ?? "Archival",
+  acquisition_mode: item.acquisition_mode ?? "",
   cgst_pct: item.cgst_pct ?? 9,
   sgst_pct: item.sgst_pct ?? 9,
   igst_pct: item.igst_pct ?? 0,
@@ -433,10 +434,10 @@ const UpdateQuotation = ({ onClear }: { onClear: () => void }) => {
 
   useEffect(() => {
     if (savedFields === null) return;
-    if (hasChanges) saveDraft(draftKey, fields);
+    if (hasChanges) saveDraft(draftKey, { ...fields, step });
     else clearDraft(draftKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draftKey, savedFields, ...Object.values(fields)]);
+  }, [draftKey, savedFields, step, ...Object.values(fields)]);
 
   const handleDiscard = () => {
     if (!window.confirm("Discard your changes and go back to the saved quotation?")) return;
@@ -465,6 +466,7 @@ const UpdateQuotation = ({ onClear }: { onClear: () => void }) => {
     const draft = getDraft(draftKey);
     if (!draft) return fill(saved);
 
+    setStep(draft.step ?? 0); // the section the user was in
     // The user's changes win, but the image links must be the new ones
     const link = new Map(saved.existingImages.map((img) => [img.id, img.url]));
     fill({
@@ -798,6 +800,7 @@ const UpdateQuotation = ({ onClear }: { onClear: () => void }) => {
           igst_pct: item.igst_pct ?? igst_pct,
           total: item.total || 0,
           task_type: item.task_type,
+          acquisition_mode: item.acquisition_mode ?? "",
           geometricprocessing: item.geometricprocessing ?? "",
           spectralbands: item.spectralbands ?? "",
           techSpecs: item.techSpecs || [],

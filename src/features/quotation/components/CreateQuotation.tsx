@@ -124,9 +124,8 @@ export default function CreateQuotation({ onClear }: { onClear: () => void }) {
   // ── Step & UI state ──
   const [step, setStep] = useDraftState<number>(draftKey, "step", 0);
   const { canAddTech } = useQuotationPermissions();
-  const [formErrors, setFormErrors] = useState<any>({});
+  const [foundErrors, setFoundErrors] = useState<Record<string, string>>({});
   const [pdfLoading, setPdfLoading] = useState<boolean>(false);
-  const [submitAttempt, setSubmitAttempt] = useState<boolean>(false);
   const [extraImages, setExtraImages] = useDraftState<any[]>(draftKey, "extraImages", []);
   // The images of the store that are already in extraImages
   const [seenImages, setSeenImages] = useDraftState<any>(draftKey, "seenImages", null);
@@ -585,6 +584,12 @@ export default function CreateQuotation({ onClear }: { onClear: () => void }) {
     return {};
   };
 
+  // A message goes away as soon as its field is filled
+  const missing = { ...stepErrors(0), ...stepErrors(1) };
+  const formErrors = Object.fromEntries(
+    Object.entries(foundErrors).filter(([field]) => field in missing),
+  );
+
   // Used by Next, Back, the tabs and the dots. Going forward stops at the first step that is not filled.
   const goToStep = (target: number) => {
     let next = Math.max(0, Math.min(STEPS.length - 1, target));
@@ -593,11 +598,10 @@ export default function CreateQuotation({ onClear }: { onClear: () => void }) {
       errors = stepErrors(n);
       if (Object.keys(errors).length) {
         next = n;
-        setSubmitAttempt(true);
         Object.values(errors).forEach((msg) => toast.error(msg));
       }
     }
-    setFormErrors(errors);
+    setFoundErrors(errors);
     setStep(next);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
@@ -751,6 +755,7 @@ export default function CreateQuotation({ onClear }: { onClear: () => void }) {
           igst_pct: item.igst_pct ?? igst_pct,
           total: item.total || 0,
           task_type: item.task_type,
+          acquisition_mode: item.acquisition_mode ?? "",
           techSpecs: item.techSpecs || [],
         })),
       ),
@@ -929,7 +934,6 @@ export default function CreateQuotation({ onClear }: { onClear: () => void }) {
                     onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
                       set_to_company(e.target.value);
                       handleinfo("to_company", e.target.value);
-                      submitAttempt && setFormErrors((p) => ({ ...p, to_company: "" }));
                     }}
                   />
                 </Field>

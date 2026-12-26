@@ -8,6 +8,7 @@ import { getNavigationItems } from "../../../utils/navigation";
 import { useScreenshotStore } from "../../../features/quotation/mystore/features/useScreenshotStore";
 import { useImageStore } from "../../../features/quotation/mystore/features/useImageStore";
 import { useQuotationItemStore } from "../../../features/quotation/mystore/features/useQuotationItemStore";
+import { getDraft, useDraftKey } from "../../../features/quotation/hooks/useQuotationDraft";
 import { toast } from "react-toastify";
 import { useProductStore } from "../../../features/data/hooks/useproductStore";
 import { useArchiveProductStore } from "../../../features/data/components/sidebar/store/useArchiveProductStore";
@@ -33,6 +34,7 @@ export default function Navbar() {
   const profileDropdownRef = useRef<HTMLDivElement>(null);
   const [isQuotationDropdownOpen, setIsQuotationDropdownOpen] = useState(false);
   const quotationDropdownRef = useRef<HTMLDivElement>(null);
+  const mobileQuotationRef = useRef<HTMLDivElement>(null);
 
   const setSearchLocation = useMapStore((state) => state.setSearchLocation);
   const [searchQuery, setSearchQuery] = useState("");
@@ -44,6 +46,12 @@ export default function Navbar() {
   const captureScreenshot = useScreenshotStore((state) => state.captureScreenshot);
   const setImages = useImageStore((state) => state.setImages);
   const { allowedServices, hasService } = useAllowedServices();
+  // "Continue Quotation" is only in the menu while a new quotation is being made
+  const draft = getDraft(useDraftKey("create"));
+  const hasQuotationItems = useQuotationItemStore((state) => state.quotationItem.length > 0);
+  const isQuotationStarted = Boolean(
+    hasQuotationItems || draft?.step || draft?.from_company || draft?.to_company,
+  );
 
   const isArchiveAndGeo3dOnly = isArchiveAndGeo3dOnlyUser(user);
   const hasGeo3d = hasGeo3dAccess(user, allowedServices);
@@ -182,8 +190,8 @@ export default function Navbar() {
     if (!isQuotationDropdownOpen) return;
     const handleOutsideClick = (event: MouseEvent) => {
       if (
-        quotationDropdownRef.current &&
-        !quotationDropdownRef.current.contains(event.target as Node)
+        !quotationDropdownRef.current?.contains(event.target as Node) &&
+        !mobileQuotationRef.current?.contains(event.target as Node)
       ) {
         setIsQuotationDropdownOpen(false);
       }
@@ -300,6 +308,7 @@ export default function Navbar() {
         result.push({
           item: itemName,
           archiveKey: itemObj.archiveKey,
+          acquisition_mode: itemObj.raw?.productType ?? "", // mono, stereo or tristereo
           unit: "Sqkm",
           qty: 1,
           price: 0,
@@ -380,6 +389,10 @@ export default function Navbar() {
     }
 
     const screenshotResult = await captureScreenshot();
+    if (screenshotResult.cancelled) {
+      toast.info("Cancelled. No products were added to the quotation.");
+      return;
+    }
     const captured = screenshotResult?.payload?.base64 ?? null;
     const otherData = JSON.parse(sessionStorage.getItem("filter") || "{}");
 
@@ -551,6 +564,16 @@ export default function Navbar() {
                         >
                           Add Quotation Item
                         </button>
+
+                        {isQuotationStarted && (
+                          <NavLink
+                            to="/quotation?view=create"
+                            onClick={() => setIsQuotationDropdownOpen(false)}
+                            className="block px-4 py-2.5 text-xs font-bold text-gray-700 transition-colors hover:bg-[#2c6671]/10 hover:text-[#2c6671]"
+                          >
+                            Continue Quotation
+                          </NavLink>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -727,7 +750,7 @@ export default function Navbar() {
             {navItems.map((item) => {
               if (item.label === "Quotation") {
                 return (
-                  <div key={item.path} className="flex flex-col gap-2">
+                  <div key={item.path} ref={mobileQuotationRef} className="flex flex-col gap-2">
                     <div
                       onClick={() => setIsQuotationDropdownOpen((prev) => !prev)}
                       className={`flex cursor-pointer items-center justify-between text-xs font-medium lg:text-sm ${location.pathname.includes("/quotation")
@@ -760,6 +783,15 @@ export default function Navbar() {
                         >
                           Add Quotation Item
                         </button>
+                        {isQuotationStarted && (
+                          <NavLink
+                            to="/quotation?view=create"
+                            onClick={closeMenu}
+                            className="font-semibold text-white hover:underline"
+                          >
+                            Continue Quotation
+                          </NavLink>
+                        )}
                       </div>
                     )}
                   </div>
