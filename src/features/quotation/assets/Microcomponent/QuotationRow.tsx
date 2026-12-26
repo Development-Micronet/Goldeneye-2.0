@@ -1,10 +1,21 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { FiEdit3, FiEye, FiDownload, FiCheck, FiTrash2, FiX } from "react-icons/fi";
-import { useUser } from "../../../auth/AuthProvider/AuthContext";
+import {
+  FiEdit3,
+  FiEye,
+  FiDownload,
+  FiCheckCircle,
+  FiXCircle,
+  FiTrash2,
+  FiArrowLeft,
+} from "react-icons/fi";
+import { useQuotationPermissions } from "../../hooks/useQuotationPermissions";
+import { formatINR, getValidTill } from "../../utils/quotationDisplay";
 import { useMutation } from "@tanstack/react-query";
 import { GetQuotation } from "../../api/Quotation";
-import { GetTechspec } from "../../api/Techspec";
+import { fetchTechspecImages } from "../../utils/techspecImages";
+import { createPortal } from "react-dom";
+import { useEscapeToClose } from "../../hooks/useEscapeToClose";
 import { toast } from "react-toastify";
 import { buildPreviewHTML } from "../preview/Preview";
 
@@ -32,22 +43,17 @@ const QuotationRow: React.FC<QuotationRowProps> = ({
   isSelected,
   onToggleSelect,
 }) => {
-  const { role } = useUser() || {};
+  const { canEdit, canDelete, canVerify } = useQuotationPermissions();
   const [previewOpen, setPreviewOpen] = useState<boolean>(false);
+  const handlePreviewLoad = useEscapeToClose(previewOpen, () => setPreviewOpen(false));
   const [previewHtml, setPreviewHtml] = useState<string>("");
 
   const quotationMutation = useMutation({
     mutationFn: GetQuotation,
     onSuccess: async (res) => {
-      const specResults = await Promise.all(
-        (res.description || []).map((it: any) => GetTechspec(it.item).catch(() => null)),
+      const freshSpecs = await fetchTechspecImages(
+        (res.description || []).map((it: any) => it.item),
       );
-      const freshSpecs = specResults.flat().filter(Boolean);
-
-      const specsByItem: Record<string, any> = {};
-      (res.description || []).forEach((item: any, i: number) => {
-        if (item.item) specsByItem[item.item] = specResults[i] ?? [];
-      });
 
       const disc = parseFloat(res.discount || 0);
       const discountPct = disc;
@@ -136,7 +142,7 @@ const QuotationRow: React.FC<QuotationRowProps> = ({
     quotationMutation.mutate(q.quote_no);
   };
 
-  const isAuthorize = role === "superadmin" || role === "admin";
+  const isAuthorize = canDelete;
 
   return (
     <>
@@ -176,11 +182,11 @@ const QuotationRow: React.FC<QuotationRowProps> = ({
         </td>
 
         <td className="text-primary-700 hidden px-3 py-2.5 text-xs whitespace-nowrap xl:table-cell">
-          {q.validity}
+          {getValidTill(q.date, q.validity)}
         </td>
 
         <td className="text-primary-900 px-3 py-2.5 text-sm font-bold">
-          ₹{Number(q.total_amount || 0).toLocaleString()}
+          {formatINR(q.total_amount)}
         </td>
 
         <td className="hidden px-3 py-2.5 sm:table-cell">
@@ -211,13 +217,18 @@ const QuotationRow: React.FC<QuotationRowProps> = ({
             </button>
 
             {/* Edit */}
-            <Link
-              to={`/quotation?view=update&id=${q.quote_no}`}
-              title="Edit Quotation"
-              className="inline-flex items-center rounded-md p-1.5 text-blue-600 transition-colors hover:bg-blue-50"
-            >
-              <FiEdit3 size={16} />
-            </Link>
+            {canEdit(q.verified) ? (
+              <Link
+                to={`/quotation?view=update&id=${q.quote_no}`}
+                title="Edit Quotation"
+                className="inline-flex items-center rounded-md p-1.5 text-blue-600 transition-colors hover:bg-blue-50"
+              >
+                <FiEdit3 size={16} />
+              </Link>
+            ) : (
+              // Same size as the button, so the other icons stay in line
+              <span aria-hidden="true" className="h-7 w-7 flex-shrink-0" />
+            )}
 
             {/* Export PDF */}
             <button
@@ -235,16 +246,18 @@ const QuotationRow: React.FC<QuotationRowProps> = ({
             </button>
 
             {/* Verify / Unverify */}
-            <button
-              type="button"
-              onClick={handleVerify}
-              title={q.verified ? "Unverify Quotation" : "Verify Quotation"}
-              className={`rounded-md p-1.5 transition-colors ${
-                q.verified ? "text-amber-600 hover:bg-amber-50" : "text-teal-600 hover:bg-teal-50"
-              }`}
-            >
-              <FiCheck size={16} />
-            </button>
+            {canVerify && (
+              <button
+                type="button"
+                onClick={handleVerify}
+                title={q.verified ? "Unverify Quotation" : "Verify Quotation"}
+                className={`rounded-md p-1.5 transition-colors ${
+                  q.verified ? "text-amber-600 hover:bg-amber-50" : "text-teal-600 hover:bg-teal-50"
+                }`}
+              >
+                {q.verified ? <FiXCircle size={16} /> : <FiCheckCircle size={16} />}
+              </button>
+            )}
 
             {/* Delete */}
             <button
@@ -263,35 +276,40 @@ const QuotationRow: React.FC<QuotationRowProps> = ({
           </div>
         </td>
       </tr>
-      {previewOpen && (
-        <div className="fixed inset-0 z-50 flex flex-col bg-black/70 p-4">
-          <div className="bg-primary-800 flex items-center justify-between rounded-t-lg px-4 py-2.5">
-            <span className="text-sm font-bold text-white">Quotation Preview — {q.quote_no}</span>
-
-            <button
-              onClick={() => setPreviewOpen(false)}
-              className="rounded p-1 text-white hover:text-gray-300"
-            >
-              <FiX size={18} />
-            </button>
-          </div>
-
-          <div className="bg-light-300 flex-1 overflow-auto rounded-b-lg p-4">
-            {quotationMutation.isPending ? (
-              <div className="flex items-center justify-center py-20 font-medium text-white">
-                Loading preview...
-              </div>
-            ) : (
-              <iframe
-                srcDoc={previewHtml}
-                title={`Preview ${q.quote_no}`}
-                className="mx-auto block w-full max-w-[850px] rounded bg-white shadow-lg"
-                style={{ minHeight: "calc(100vh - 100px)", border: "none" }}
-              />
-            )}
-          </div>
-        </div>
-      )}
+      {/* Rendered on <body>, above the app navbar (z-80), so the Back bar stays visible */}
+      {previewOpen &&
+        createPortal(
+          <div className="fixed inset-0 z-[100] flex flex-col bg-black/70 p-4">
+            <div className="bg-primary-800 flex items-center gap-3 rounded-t-lg px-4 py-2.5">
+              <button
+                type="button"
+                onClick={() => setPreviewOpen(false)}
+                title="Back (Esc)"
+                className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition-all hover:bg-white/20"
+              >
+                <FiArrowLeft className="h-4 w-4 stroke-[2.5]" /> Back
+              </button>
+              <span className="text-sm font-bold text-white">Quotation Preview — {q.quote_no}</span>
+            </div>
+  
+            <div className="bg-light-300 flex-1 overflow-auto rounded-b-lg p-4">
+              {quotationMutation.isPending ? (
+                <div className="flex items-center justify-center py-20 font-medium text-white">
+                  Loading preview...
+                </div>
+              ) : (
+                <iframe
+                  srcDoc={previewHtml}
+                  onLoad={handlePreviewLoad}
+                  title={`Preview ${q.quote_no}`}
+                  className="mx-auto block w-full max-w-[850px] rounded bg-white shadow-lg"
+                  style={{ minHeight: "calc(100vh - 100px)", border: "none" }}
+                />
+              )}
+            </div>
+          </div>,
+          document.body,
+        )}
     </>
   );
 };

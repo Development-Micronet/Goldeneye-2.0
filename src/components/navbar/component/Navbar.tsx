@@ -1,6 +1,6 @@
 import { NavLink, useNavigate, useLocation } from "react-router-dom";
 import { useEffect, useState, useRef } from "react";
-import { ChevronDown, FileDown, Lock, LogOut, MapPin, Menu, Search, User, X } from "lucide-react";
+import { ChevronDown, FileDown, Lock, LogOut, MapPin, Menu, Search, X } from "lucide-react";
 import { goldeneyeLogo } from "../../../assets";
 import { performLogout } from "../../../features/auth/api/logout";
 import { useAuthStore } from "../../../store/useAuthStore";
@@ -659,12 +659,13 @@ export default function Navbar() {
 
                 {/* Navigation Options */}
                 <div className="flex w-full flex-col gap-1">
-                  <button className="flex w-full cursor-pointer items-center gap-3 rounded-lg border-none bg-transparent px-3 py-2.5 text-left text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50">
-                    <User className="h-4 w-4 text-gray-500" />
-                    Update Account
-                  </button>
-
-                  <button className="flex w-full cursor-pointer items-center gap-3 rounded-lg border-none bg-transparent px-3 py-2.5 text-left text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50">
+                  <button
+                    onClick={() => {
+                      closeMenu();
+                      navigate("/change-password");
+                    }}
+                    className="flex w-full cursor-pointer items-center gap-3 rounded-lg border-none bg-transparent px-3 py-2.5 text-left text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50"
+                  >
                     <Lock className="h-4 w-4 text-gray-500" />
                     Change Password
                   </button>
@@ -796,11 +797,13 @@ export default function Navbar() {
 
               {isProfileOpen && (
                 <div className="mt-3 flex flex-col gap-2 pl-4">
-                  <button className="text-nav-inactive flex w-full cursor-pointer items-center gap-3 border-none bg-transparent py-2 text-left text-sm font-medium transition-colors hover:text-white">
-                    <User className="h-4 w-4" />
-                    Update Account
-                  </button>
-                  <button className="text-nav-inactive flex w-full cursor-pointer items-center gap-3 border-none bg-transparent py-2 text-left text-sm font-medium transition-colors hover:text-white">
+                  <button
+                    onClick={() => {
+                      closeMenu();
+                      navigate("/change-password");
+                    }}
+                    className="text-nav-inactive flex w-full cursor-pointer items-center gap-3 border-none bg-transparent py-2 text-left text-sm font-medium transition-colors hover:text-white"
+                  >
                     <Lock className="h-4 w-4" />
                     Change Password
                   </button>

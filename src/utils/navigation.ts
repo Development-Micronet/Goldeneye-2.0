@@ -23,7 +23,7 @@ export const navigationItems: NavItem[] = [
   {
     label: "Quotation",
     path: "/quotation",
-    roles: ["superadmin", "admin"], // Filtered by hasQuotations plan service in Navbar
+    roles: ["superadmin", "admin", "user"], // Filtered by hasQuotations in Navbar
   },
   {
     label: "Analytics",

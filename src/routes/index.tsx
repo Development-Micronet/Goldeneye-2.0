@@ -11,8 +11,10 @@ import Addtech from "../features/quotation/components/Addtech";
 import MainLayout from "../layouts/MainLayout";
 import { useAuthStore } from "../store/useAuthStore";
 import { ForceResetPasswordPage } from "../features/auth/pages/ForceResetPasswordPage";
+import { ChangePasswordPage } from "../features/auth/pages/ChangePasswordPage";
 import MapLayout from "../features/analytics/map/MapLayout";
 import { useMyPlan } from "../features/manage/hooks/usePlans";
+import { usePlanStore } from "../features/data/hooks/usePlanStore";
 import { isArchiveAndGeo3dOnlyUser, useAllowedServices } from "../utils/userAccessPermissions";
 interface ProtectedRouteProps {
   children: React.ReactNode;
@@ -75,6 +77,8 @@ interface PlanRouteProps {
 const PlanRoute: React.FC<PlanRouteProps> = ({ children, requiredService }) => {
   const user = useAuthStore((state) => state.user);
   const { hasService, isSuperAdmin } = useAllowedServices();
+  const plan = usePlanStore((state) => state.plan);
+  const { data: planData, isLoading: isPlanLoading } = useMyPlan();
 
   if (isArchiveAndGeo3dOnlyUser(user)) {
     return <Navigate to="/data" replace />;
@@ -86,6 +90,15 @@ const PlanRoute: React.FC<PlanRouteProps> = ({ children, requiredService }) => {
   }
 
   const hasAccess = hasService(requiredService);
+
+  // After a refresh the plan is still loading (or not yet in the store); wait before denying.
+  if (!hasAccess && (isPlanLoading || (planData && !plan))) {
+    return (
+      <div className="flex h-full items-center justify-center" role="status" aria-label="Loading">
+        <span className="border-primary h-8 w-8 animate-spin rounded-full border-4 border-t-transparent" />
+      </div>
+    );
+  }
 
   if (!hasAccess) {
     return <Navigate to="/data" replace />;
@@ -134,6 +147,7 @@ export const AppRoutes: React.FC = () => {
               }
             />
             <Route path="/data" element={<DataPage />} />
+            <Route path="/change-password" element={<ChangePasswordPage />} />
             <Route
               path="/manage"
               element={

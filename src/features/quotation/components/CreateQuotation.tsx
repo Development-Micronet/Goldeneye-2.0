@@ -14,7 +14,7 @@ import {
   FiUploadCloud,
   FiEye,
   FiDownload,
-  FiX,
+  FiArrowLeft,
   FiRefreshCcw,
   FiCheck,
   FiRotateCw,
@@ -39,14 +39,17 @@ import {
 import { useQuotationItemStore } from "../mystore/features/useQuotationItemStore";
 import { useQuotationInfoStore } from "../mystore/features/useQuotationInfoStore";
 import { useImageStore } from "../mystore/features/useImageStore";
-import { useTechSpecStore } from "../mystore/features/useTechSpecStore";
+import { useTechspecImages } from "../hooks/useTechspecImages";
+import { createPortal } from "react-dom";
+import { useEscapeToClose } from "../hooks/useEscapeToClose";
+import { useQuotationPermissions } from "../hooks/useQuotationPermissions";
+import { DiscountInput } from "../reusablecomponents/inputBox/DiscountInput";
 import { useAreaStore } from "../mystore/features/useAreaStore";
 import { formatDate } from "../utils/dateHelpers.js";
 import { Link } from "react-router-dom";
 import GroupedProductEntry, {
   buildGroupKey,
 } from "../reusablecomponents/Productentry/ProductEntry.tsx";
-import { GetTechspec, getProductPrefix } from "../api/Techspec.ts";
 import ImageCard from "../assets/Microcomponent/ImageCard.js";
 import { GSTSummaryPanel } from "../assets/Microcomponent/GSTSummaryPanel.tsx";
 import { getaddress, getauthorizedPerson, getcompanyemail } from "../assets/preview/Preview.ts";
@@ -104,8 +107,6 @@ export default function CreateQuotation() {
   const attachFileToImage = useQuotationInfoStore((s) => s.attachFileToImage);
   const detachFileFromImage = useQuotationInfoStore((s) => s.detachFileFromImage);
 
-  const techImages = useTechSpecStore((state) => state.techImages);
-  const setTechImages = useTechSpecStore((state) => state.setTechImages);
 
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -126,11 +127,12 @@ export default function CreateQuotation() {
   // ── Step & UI state ──
   const [step, setStep] = useState<number>(0);
   const [previewOpen, setPreviewOpen] = useState<boolean>(false);
+  const { canAddTech } = useQuotationPermissions();
+  const handlePreviewLoad = useEscapeToClose(previewOpen, () => setPreviewOpen(false));
   const [formErrors, setFormErrors] = useState<any>({});
   const [pdfLoading, setPdfLoading] = useState<boolean>(false);
   const [submitAttempt, setSubmitAttempt] = useState<boolean>(false);
   const [extraImages, setExtraImages] = useState<any[]>([]);
-  const [techspecimage, settechspecimage] = useState<any[]>([]);
 
   // ── Quote meta ──
   const [quote_no, set_quote_no] = useState<string>("");
@@ -369,25 +371,11 @@ export default function CreateQuotation() {
       })),
     );
   }, [images]);
-  useEffect(() => {
-    if (!quotationItem?.length) return;
-
-    const fetchAll = async () => {
-      const uniqueItems = [
-        ...new Set(quotationItem.map((i) => getProductPrefix(i?.item)).filter(Boolean)),
-      ];
-
-      try {
-        const results = await Promise.all(uniqueItems.map((item) => GetTechspec(item)));
-        const allImages = results.flat();
-        setTechImages(allImages);
-      } catch (err) {
-        console.error(err);
-      }
-    };
-
-    fetchAll();
-  }, [quotationItem]);
+  const {
+    techspecimage,
+    isFetching: isFetchingSpecs,
+    fetchSpecification,
+  } = useTechspecImages(quotationItem);
 
   // ── "Same as Line 1" checkbox handler ──
   const handleSameAsLine1 = (checked) => {
@@ -450,7 +438,7 @@ export default function CreateQuotation() {
     terms_and_specifications,
 
     metadata: filterObj,
-    techspecimage: techImages,
+    techspecimage,
     address_line_1,
     address_line_2,
     city,
@@ -802,40 +790,6 @@ export default function CreateQuotation() {
     }
   };
 
-  const gettechspec = useMutation({
-    mutationFn: (payload) => GetTechspec(payload),
-    onSuccess: (data) => {
-      // toast.success("Techspec fetched!");
-      settechspecimage(data || []);
-    },
-    onError: (err) =>
-      // toast.error(err?.response?.data?.error || "Error fetching techspec"),
-      console.log(err?.response?.data?.error || "Error fetching techspec"),
-  });
-
-  const fetchSpecification = () => {
-    const keywords = [
-      ...new Set(
-        quotationItem
-          .map((it) => getProductPrefix(it.item?.split(" ")[0]).toLowerCase())
-          .filter(Boolean),
-      ),
-    ];
-    const toFetch = keywords.filter(
-      (kw) =>
-        !techspecimage.some(
-          (img) =>
-            getProductPrefix(img.product_name)?.toLowerCase() === kw ||
-            img.product_name?.toLowerCase() === kw,
-        ),
-    );
-    if (!toFetch.length) {
-      toast.info("All tech specs already fetched!");
-      return;
-    }
-    toFetch.forEach((kw) => gettechspec.mutate(kw));
-  };
-
   // ── GST badge color ──
   const gstBadge = isInterState
     ? "bg-amber-50 text-amber-700 border border-amber-200"
@@ -893,12 +847,14 @@ export default function CreateQuotation() {
                   <span className="bg-primary-600 inline-block h-1.5 w-1.5 rounded-full" />
                   From Company
                 </span>
-                <Link
-                  to="/addtech"
-                  className="text-primary-600 hover:text-primary-700 text-[9px] font-semibold underline"
-                >
-                  + Add Tech
-                </Link>
+                {canAddTech && (
+                  <Link
+                    to="/addtech"
+                    className="text-primary-600 hover:text-primary-700 text-[9px] font-semibold underline"
+                  >
+                    + Add Tech
+                  </Link>
+                )}
               </div>
 
               {/* Company select */}
@@ -1203,16 +1159,10 @@ export default function CreateQuotation() {
                   <div className="flex flex-wrap items-center gap-3">
                     {/* Input */}
                     <div className="flex items-center gap-2">
-                      <input
-                        type="number"
-                        className={`${CLS.input} w-24`} // 🔥 slightly wider
+                      <DiscountInput
+                        className={`${CLS.input} w-24`}
                         value={discountPct}
-                        min={0}
-                        max={100}
-                        placeholder="0"
-                        onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                          setDiscountPct(Math.min(100, Math.max(0, +e.target.value)))
-                        }
+                        onChange={setDiscountPct}
                       />
                       <span className="text-dark-600 text-xs font-semibold">%</span>
                     </div>
@@ -1561,10 +1511,10 @@ export default function CreateQuotation() {
                 <button
                   type="button"
                   onClick={fetchSpecification}
-                  disabled={gettechspec.isPending}
+                  disabled={isFetchingSpecs}
                   className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3.5 py-1.5 text-xs font-bold text-[#2c6671] shadow-xs transition-all hover:bg-gray-50 disabled:opacity-50"
                 >
-                  {gettechspec.isPending ? (
+                  {isFetchingSpecs ? (
                     <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-[#2c6671] border-t-transparent" />
                   ) : (
                     <FiRefreshCcw className="h-3.5 w-3.5 stroke-[2.5]" />
@@ -1644,51 +1594,58 @@ export default function CreateQuotation() {
       </div>
 
       {/* ── Full-screen preview modal ── */}
-      {previewOpen && (
-        <div className="fixed inset-0 z-50 flex flex-col bg-black/80">
-          <div className="flex flex-shrink-0 items-center justify-between border-b border-[#16373e] bg-[#1c474f] px-4 py-2.5 shadow-md">
-            <span className="text-xs font-bold tracking-wide text-white">Preview — {quote_no}</span>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleManualPDF}
-                disabled={pdfLoading}
-                className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition-all hover:bg-white/20 disabled:opacity-50"
-              >
-                {pdfLoading ? (
-                  <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-t-transparent" />
-                ) : (
-                  <FiDownload className="h-3.5 w-3.5 stroke-[2.5]" />
-                )}
-                {pdfLoading ? "Generating..." : "Download PDF"}
-              </button>
-              <button
-                type="button"
-                onClick={() => setPreviewOpen(false)}
-                className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition-all hover:bg-white/20"
-              >
-                <FiX className="h-4 w-4 stroke-[2.5]" /> Close
-              </button>
-              <button
-                type="button"
-                onClick={() => setIframeKey((prev) => prev + 1)}
-                className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition-all hover:bg-white/20"
-              >
-                <FiRotateCw className="h-3.5 w-3.5 stroke-[2.5]" /> Refresh
-              </button>
+      {/* Rendered on <body>, above the app navbar (z-80), so the Back bar stays visible */}
+      {previewOpen &&
+        createPortal(
+          <div className="fixed inset-0 z-[100] flex flex-col bg-black/80">
+            <div className="flex flex-shrink-0 items-center justify-between border-b border-[#16373e] bg-[#1c474f] px-4 py-2.5 shadow-md">
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setPreviewOpen(false)}
+                  title="Back (Esc)"
+                  className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition-all hover:bg-white/20"
+                >
+                  <FiArrowLeft className="h-4 w-4 stroke-[2.5]" /> Back
+                </button>
+                <span className="text-xs font-bold tracking-wide text-white">Preview — {quote_no}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleManualPDF}
+                  disabled={pdfLoading}
+                  className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition-all hover:bg-white/20 disabled:opacity-50"
+                >
+                  {pdfLoading ? (
+                    <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-t-transparent" />
+                  ) : (
+                    <FiDownload className="h-3.5 w-3.5 stroke-[2.5]" />
+                  )}
+                  {pdfLoading ? "Generating..." : "Download PDF"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIframeKey((prev) => prev + 1)}
+                  className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition-all hover:bg-white/20"
+                >
+                  <FiRotateCw className="h-3.5 w-3.5 stroke-[2.5]" /> Refresh
+                </button>
+              </div>
             </div>
-          </div>
-          <div className="flex-1 overflow-auto bg-[#e6f4f5] p-4">
-            <iframe
-              ref={iframeRef}
-              srcDoc={previewHTML}
-              title="Full Preview"
-              className="mx-auto block w-full max-w-[850px] rounded-xl border-none bg-white shadow-2xl"
-              style={{ minHeight: "calc(100dvh - 80px)" }}
-            />
-          </div>
-        </div>
-      )}
+            <div className="flex-1 overflow-auto bg-[#e6f4f5] p-4">
+              <iframe
+                ref={iframeRef}
+                srcDoc={previewHTML}
+                title="Full Preview"
+                onLoad={handlePreviewLoad}
+                className="mx-auto block w-full max-w-[850px] rounded-xl border-none bg-white shadow-2xl"
+                style={{ minHeight: "calc(100dvh - 80px)" }}
+              />
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

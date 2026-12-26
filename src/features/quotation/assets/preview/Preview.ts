@@ -455,6 +455,7 @@ const renderSpecTable = (entry) => `
 
 const A4_PX = 1123;
 const FOOTER_H = 80;
+const FOOTER_IMG_H = 150;
 
 export function buildPreviewHTML({
   quote_no,
@@ -479,7 +480,7 @@ export function buildPreviewHTML({
   from_company_address = "",
   metadata = {},
   techspecimage = [],
-  verified = true,
+  verified = false,
   discountEnabled = false,
   discountPct = 0,
   address_line_1 = "",
@@ -516,7 +517,7 @@ export function buildPreviewHTML({
   const footerImgHTML = `
   <img 
     src="${footerSrc}" 
-    style="width:100%;max-width:600px;height:150px;object-fit:contain;display:block;margin:0 auto;" 
+    style="width:100%;max-width:600px;height:${FOOTER_IMG_H}px;object-fit:contain;display:block;margin:0 auto;" 
     alt="${from_company || "Company"}" 
   />
 `;
@@ -615,18 +616,18 @@ export function buildPreviewHTML({
   const isLastGroupOnPage1 = groupHTMLs.length === 1;
   const signRow = `<table style="width:100%;border-collapse:collapse;border-top:1px solid ${pal.borderColor};margin-bottom:8px;"><tr>${displaySign}</tr></table>`;
 
-  const tsPage =
-    techspecimage.length > 0
-      ? `
-    <div class="page page-break" id="page-ts" style="position:relative;min-height:${A4_PX}px;padding-bottom:${FOOTER_H + 12}px;">
+  // One image per page, so a spec table never runs under the footer.
+  const tsPages = tsEntries
+    .map(
+      (entry, idx) => `
+    <div class="page page-break ts-page" id="page-ts-${idx + 1}">
       ${pageTop}
       <h2 style="text-align:center;color:${pal.primary};font-size:14px;font-weight:800;margin:10px 0;padding-bottom:5px;border-bottom:2px solid ${pal.primary};text-transform:uppercase;letter-spacing:1px;">Technical Specification</h2>
-      <div style="padding:8px 12px;">
-        ${tsEntries.map(renderSpecTable).join("")}
-      </div>
+      ${renderSpecTable(entry)}
       <div class="page-footer">${footerImgHTML}</div>
-    </div>`
-      : "";
+    </div>`,
+    )
+    .join("");
 
   const renderSupportingFilesBlock = (img: any) => {
     const files: Array<{ name: string; fileType: string; url?: string }> = [];
@@ -821,7 +822,9 @@ export function buildPreviewHTML({
 
     #page-1 {
       min-height:${A4_PX}px;
-      padding-bottom:${FOOTER_H + 16}px;
+      /* The full-width "signature pending" note must clear the whole footer image;
+         the real signature is narrow and sits to the left of it. */
+      padding-bottom:${verified ? FOOTER_H + 16 : FOOTER_IMG_H + 20}px;
       display:flex;
       flex-direction:column;
     }
@@ -849,9 +852,12 @@ export function buildPreviewHTML({
     .tc-text { font-size:9.5px; line-height:1.5; color:${pal.bodyText}; padding:5px 10px; border-bottom:1px solid ${pal.borderColor}; vertical-align:top; }
     .tc-text strong { color:${pal.tcStrongColor}; }
 
-    .ts-entry { display:flex; flex-direction:column; align-items:center; width:100%; page-break-inside:avoid; }
-    .ts-image { width:700px; max-width:100%; height:450px; object-fit:contain; display:block; }
-    .ts-text { width:700px; max-width:100%; height:380px; display:flex; align-items:center; justify-content:center; border:1.5px dashed #ccc; border-radius:4px; color:#aaa; font-size:11px; font-style:italic; }
+    /* Fixed height just under A4 (1122.5px) so printing never adds a blank page. */
+    .ts-page { height:${A4_PX - 3}px; padding-bottom:${FOOTER_IMG_H + 20}px; display:flex; flex-direction:column; }
+    .ts-page > * { flex-shrink:0; }
+    .ts-page > .ts-entry { position:relative; flex:1 1 0; min-height:0; width:100%; }
+    .ts-image { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; object-position:top center; display:block; }
+    .ts-text { width:100%; height:380px; display:flex; align-items:center; justify-content:center; border:1.5px dashed #ccc; border-radius:4px; color:#aaa; font-size:11px; font-style:italic; }
 
     .page-break { page-break-before:always; }
 
@@ -860,8 +866,6 @@ export function buildPreviewHTML({
       .page { border:none; margin:0; width:100%; }
       a[href]::after { content:none; }
       .kml-btn { display:none !important; }
-      .ts-image { width:700px !important; max-width:100% !important; height:380px !important; object-fit:contain !important; }
-      .ts-entry { page-break-inside:avoid; }
     }
   </style>
   </head><body>
@@ -1000,7 +1004,7 @@ export function buildPreviewHTML({
     <div class="page-footer">${footerImgHTML}</div>
   </div>
 
-  ${tsPage}
+  ${tsPages}
   ${imagePages}
 
   </body></html>`;

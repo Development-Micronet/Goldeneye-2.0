@@ -25,7 +25,13 @@ apiClient.interceptors.request.use(
     const { accessToken, user } = useAuthStore.getState();
 
     // Required headers
-    config.headers.set("Content-Type", "application/json");
+    if (config.data instanceof FormData) {
+      // Let the browser set multipart/form-data with its boundary.
+      // Forcing JSON here makes axios serialize the FormData and drop files.
+      config.headers.delete("Content-Type");
+    } else {
+      config.headers.set("Content-Type", "application/json");
+    }
 
     if (API_KEY) {
       config.headers.set("x-api-key", API_KEY);

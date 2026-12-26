@@ -1,6 +1,7 @@
 import React from "react";
 import { Link } from "react-router-dom";
-import { useUser } from "../../../auth/AuthProvider/AuthContext";
+import { useQuotationPermissions } from "../../hooks/useQuotationPermissions";
+import { formatINR, getValidTill } from "../../utils/quotationDisplay";
 
 interface QuotationCardMobileProps {
   q: any;
@@ -21,8 +22,8 @@ const QuotationCardMobile: React.FC<QuotationCardMobileProps> = ({
   isSelected,
   onToggleSelect,
 }) => {
-  const { role } = useUser() || {};
-  const isAuthorize = role === "superadmin" || role === "admin";
+  const { canEdit, canDelete } = useQuotationPermissions();
+  const isAuthorize = canDelete;
 
   return (
     <div
@@ -58,8 +59,8 @@ const QuotationCardMobile: React.FC<QuotationCardMobileProps> = ({
         {[
           ["Contact", q.authorized_name],
           ["Date", q.date],
-          ["Validity", q.validity],
-          ["Amount", `₹${(descAmount || 0).toLocaleString()}`],
+          ["Valid Till", getValidTill(q.date, q.validity)],
+          ["Amount", formatINR(descAmount)],
         ].map(([label, val]) => (
           <div key={label}>
             <span className="text-primary-500 text-[10px] font-semibold uppercase">{label}</span>
@@ -72,18 +73,20 @@ const QuotationCardMobile: React.FC<QuotationCardMobileProps> = ({
         <div>
           <span className="text-primary-500 text-[10px] font-semibold uppercase">Total</span>
           <p className="text-primary-900 text-lg font-bold">
-            ₹{Number(q.total_amount || 0).toLocaleString()}
+            {formatINR(q.total_amount)}
           </p>
         </div>
       </div>
 
       <div className="flex gap-1.5 text-xs">
-        <Link
-          to={`/quotation?view=update&id=${q.quote_no}`}
-          className="bg-primary-600 hover:bg-primary-700 inline-flex flex-1 items-center justify-center rounded px-3 py-1.5 font-semibold text-white transition-colors"
-        >
-          Edit
-        </Link>
+        {canEdit(q.verified) && (
+          <Link
+            to={`/quotation?view=update&id=${q.quote_no}`}
+            className="bg-primary-600 hover:bg-primary-700 inline-flex flex-1 items-center justify-center rounded px-3 py-1.5 font-semibold text-white transition-colors"
+          >
+            Edit
+          </Link>
+        )}
 
         <button
           onClick={() => Exportpdf.mutate(q.quote_no)}
