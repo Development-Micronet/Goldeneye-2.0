@@ -6,6 +6,7 @@ import { UNITS } from "../../Shared/Quotation";
 import { GeometricProcessing } from "../../Shared/Product";
 import { renameSwath, rowsWithSameSpecs } from "../../utils/Buildtechnicalspecification";
 import StandardSwathCheckbox from "./StandardSwathCheckbox";
+import { AreaInput } from "../inputBox/AreaInput";
 
 interface GroupedProductEntryUpdateProps {
   description: string;
@@ -373,7 +374,6 @@ const GroupedProductEntryUpdate = ({
             const hasGeo = GeometricProcessing && GeometricProcessing.length > 0;
             const rawArea = parseFloat(item.area ?? item.qty ?? 0);
             const areaWarn = isArchival && rawArea > 0 && rawArea < minArchivalArea;
-            const areaDisplay = areaWarn ? minArchivalArea : rawArea;
             const techSpecs = item.techSpecs || [];
             const isSpecOpen = !!openSpecs[idx];
 
@@ -420,21 +420,12 @@ const GroupedProductEntryUpdate = ({
                   </div>
 
                   <div className="col-span-1 space-y-1 sm:col-span-2">
-                    <input
-                      type="number"
+                    <AreaInput
+                      value={rawArea}
                       min={isArchival ? minArchivalArea : 0}
-                      className={`${cls} ${areaWarn ? "border-amber-400 bg-amber-50" : ""}`}
-                      value={areaDisplay}
-                      placeholder={isArchival ? `Min ${minArchivalArea}` : "0"}
-                      onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                        handleItemField(idx, "area", e.target.value)
-                      }
+                      className={cls}
+                      onChange={(val) => handleItemField(idx, "area", val)}
                     />
-                    {areaWarn && (
-                      <div className="text-[11px] font-semibold text-amber-600">
-                        ↳ Will use {minArchivalArea} sqkm
-                      </div>
-                    )}
                   </div>
 
                   <div className="col-span-1 sm:col-span-2">

@@ -40,6 +40,7 @@ import { useTechspecImages } from "../hooks/useTechspecImages";
 import { clearDraft, useDraftKey, useDraftState } from "../hooks/useQuotationDraft";
 import { useLocations } from "../hooks/useLocations";
 import { SearchSelect } from "../assets/Microcomponent/SearchSelect";
+import { gstRatesFor, moveRowToGst } from "../utils/gst";
 import { useQuotationPermissions } from "../hooks/useQuotationPermissions";
 import { DiscountInput } from "../reusablecomponents/inputBox/DiscountInput";
 import { useAreaStore } from "../mystore/features/useAreaStore";
@@ -60,7 +61,6 @@ interface ToggleProps {
 }
 
 // ─── helpers ────────────────────────────────────────────────────────────────
-const MAHARASHTRA = "Maharashtra";
 
 /** Yesterday's date as yyyy-mm-dd */
 const YESTERDAY = (() => {
@@ -97,6 +97,7 @@ export default function CreateQuotation({ onClear }: { onClear: () => void }) {
   const draftKey = useDraftKey("create");
   // ── Zustand state ──
   const quotationItem = useQuotationItemStore((s) => s.quotationItem);
+  const changeAllItems = useQuotationItemStore((s) => s.changeAllItems);
   const addQuotationItem = useQuotationItemStore((s) => s.addQuotationItem);
   const resetQuotationItems = useQuotationItemStore((s) => s.resetQuotationItems);
 
@@ -200,11 +201,9 @@ export default function CreateQuotation({ onClear }: { onClear: () => void }) {
 
   // ── GST regime: auto-switch based on state ──
   // Outside India it is always IGST, also for countries without states
-  const isInterState =
-    (country !== "" && country !== "India") || (stateVal !== "" && stateVal !== MAHARASHTRA);
-  const cgst_pct = isInterState ? 0 : 9;
-  const sgst_pct = isInterState ? 0 : 9;
-  const igst_pct = isInterState ? 18 : 0;
+  const gstRates = gstRatesFor(country, stateVal);
+  const { cgst_pct, sgst_pct, igst_pct } = gstRates;
+  const isInterState = igst_pct > 0;
   const Termsandconditions = [
     {
       label: "Payment",
@@ -302,6 +301,17 @@ export default function CreateQuotation({ onClear }: { onClear: () => void }) {
     set_from_company_email(header.email || "");
   }, [from_company]);
 
+  // The products keep their own GST rates, so they must follow the new country or state too
+  const applyGstOf = (newCountry: string, newState: string) => {
+    const newRates = gstRatesFor(newCountry, newState);
+    updateField({ field: "cgst_pct", value: newRates.cgst_pct });
+    updateField({ field: "sgst_pct", value: newRates.sgst_pct });
+    updateField({ field: "igst_pct", value: newRates.igst_pct });
+    changeAllItems((item) =>
+      moveRowToGst(item, gstRates, newRates, discountEnabled ? discountPct : 0),
+    );
+  };
+
   const handleCountryChange = (val) => {
     setcountry(val);
     setstateVal("");
@@ -309,6 +319,7 @@ export default function CreateQuotation({ onClear }: { onClear: () => void }) {
     updateField({ field: "country", value: val });
     updateField({ field: "state", value: "" });
     updateField({ field: "city", value: "" });
+    applyGstOf(val, "");
   };
 
   const handleStateChange = (val) => {
@@ -316,11 +327,7 @@ export default function CreateQuotation({ onClear }: { onClear: () => void }) {
     setcity("");
     updateField({ field: "state", value: val });
     updateField({ field: "city", value: "" });
-    // Update GST in store
-    const inter = val !== "" && val !== MAHARASHTRA;
-    updateField({ field: "cgst_pct", value: inter ? 0 : 9 });
-    updateField({ field: "sgst_pct", value: inter ? 0 : 9 });
-    updateField({ field: "igst_pct", value: inter ? 18 : 0 });
+    applyGstOf(country, val);
   };
 
   const handleCityChange = (val) => {
@@ -414,9 +421,9 @@ export default function CreateQuotation({ onClear }: { onClear: () => void }) {
     });
     return Object.values(groups).reduce((sum, group) => {
       const rep = group.rep;
-      const c = parseFloat(rep.cgst_pct) || cgst_pct;
-      const s = parseFloat(rep.sgst_pct) || sgst_pct;
-      const ig = parseFloat(rep.igst_pct) || igst_pct;
+      const c = parseFloat(rep.cgst_pct ?? cgst_pct) || 0;
+      const s = parseFloat(rep.sgst_pct ?? sgst_pct) || 0;
+      const ig = parseFloat(rep.igst_pct ?? igst_pct) || 0;
       const baseTotal = group.indices.reduce(
         (acc, idx) => acc + (parseFloat(quotationItem[idx]?.amount) || 0),
         0,
@@ -805,8 +812,8 @@ export default function CreateQuotation({ onClear }: { onClear: () => void }) {
   const handleManualPDF = async () => {
     try {
       setPdfLoading(true);
-      await downloadAsPDF(previewHTML, `Quotation-${quote_no || "draft"}.pdf`);
-      toast.success("PDF downloaded!");
+      const opened = await downloadAsPDF(previewHTML, `Quotation-${quote_no || "draft"}.pdf`);
+      if (!opened) toast.error("PDF generation failed.");
     } catch {
       toast.error("PDF generation failed.");
     } finally {

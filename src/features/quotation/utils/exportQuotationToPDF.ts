@@ -170,11 +170,8 @@ export async function exportQuotationToPDF(quotationData: QuotationData): Promis
       verified: q.verified,
     });
 
-    await downloadAsPDF(html, fileName);
-
-    toast.success("PDF downloaded!", {
-      id: "pdf-gen",
-    });
+    const opened = await downloadAsPDF(html, fileName);
+    if (!opened) throw new Error("The print window could not be opened");
   } catch (err) {
     console.error("PDF export failed:", err);
 

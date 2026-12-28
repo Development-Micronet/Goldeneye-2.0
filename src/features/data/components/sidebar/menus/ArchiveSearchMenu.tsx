@@ -572,6 +572,14 @@ export const ArchiveSearchMenu: React.FC = () => {
   const toolbarButton = "rounded p-1.5 text-gray-500 transition hover:bg-gray-100 hover:text-primary";
   const loadedCount = mappedProducts.length;
 
+  // The pin button pins only the selected products. It clears the pins when nothing is
+  // selected, or when exactly the selected products are pinned already.
+  const canClearPins =
+    pinnedProducts.length > 0 &&
+    (selectedProducts.length === 0 ||
+      (pinnedProducts.length === selectedProducts.length &&
+        selectedProducts.every((product) => pinnedProducts.some((pin) => pin.id === product.id))));
+
   return (
     <div className="flex h-full min-h-0 flex-col bg-white">
       {/* Results count, sort and export */}
@@ -664,16 +672,18 @@ export const ArchiveSearchMenu: React.FC = () => {
           <button
             type="button"
             onClick={() => {
-              if (pinnedProducts.length) {
+              if (canClearPins) {
                 clearPinnedProducts();
                 toast.success("All pinned products removed");
-              } else {
-                selectAllPinned(mappedProducts);
-                toast.success(`${mappedProducts.length} products pinned`);
+              } else if (requireSelection()) {
+                selectAllPinned(selectedProducts);
+                toast.success(
+                  `${selectedProducts.length} selected product${selectedProducts.length > 1 ? "s" : ""} pinned`,
+                );
               }
             }}
             data-tooltip-id="archive-tooltip"
-            data-tooltip-content={pinnedProducts.length ? "Clear all pins" : "Select"}
+            data-tooltip-content={canClearPins ? "Clear all pins" : "Pin selected"}
             className={`${toolbarButton} ${pinnedProducts.length ? "text-primary" : ""}`}
           >
             <Pin size={16} />

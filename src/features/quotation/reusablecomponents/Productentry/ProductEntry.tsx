@@ -7,6 +7,7 @@ import { UNITS } from "../../Shared/Quotation.ts";
 import { GeometricProcessing } from "../../Shared/Product.ts";
 import { rowsWithSameSpecs } from "../../utils/Buildtechnicalspecification";
 import StandardSwathCheckbox from "./StandardSwathCheckbox";
+import { AreaInput } from "../inputBox/AreaInput";
 
 interface FProps {
   label: string;
@@ -366,8 +367,6 @@ const GroupedProductEntry: React.FC<GroupedProductEntryProps> = ({
             const spectralOpts = getSpectralProcessing(item.item);
             const hasGeo = GeometricProcessing && GeometricProcessing.length > 0;
             const itemArea = parseFloat(item.area || 0);
-            const areadisplay =
-              isArchival && itemArea > 0 && itemArea < minArchivalArea ? minArchivalArea : itemArea;
             const areaWarn = isArchival && itemArea > 0 && itemArea < minArchivalArea;
             const techSpecs = item.techSpecs || [];
             const isSpecOpen = !!openSpecs[idx];
@@ -415,21 +414,12 @@ const GroupedProductEntry: React.FC<GroupedProductEntryProps> = ({
                     <label className="text-primary-400 block text-[11px] font-bold tracking-widest uppercase sm:hidden">
                       Area {isArchival ? `(min ${minArchivalArea})` : "(Sqkm)"}
                     </label>
-                    <input
-                      type="number"
+                    <AreaInput
+                      value={itemArea}
                       min={isArchival ? minArchivalArea : 0}
-                      className={`${cls} ${areaWarn ? "border-amber-400 bg-amber-50" : ""}`}
-                      value={areadisplay}
-                      placeholder={isArchival ? `Min ${minArchivalArea}` : "0"}
-                      onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                        handleItemField(idx, "area", e.target.value)
-                      }
+                      className={cls}
+                      onChange={(val) => handleItemField(idx, "area", val)}
                     />
-                    {areaWarn && (
-                      <div className="text-[11px] font-semibold text-amber-600">
-                        ↳ Will use {minArchivalArea} sqkm
-                      </div>
-                    )}
                   </div>
 
                   <div className="col-span-1 sm:col-span-2">

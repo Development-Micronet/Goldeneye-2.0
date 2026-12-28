@@ -63,6 +63,7 @@ import { useTechspecImages } from "../hooks/useTechspecImages";
 import { clearDraft, getDraft, saveDraft, useDraftKey } from "../hooks/useQuotationDraft";
 import { useLocations } from "../hooks/useLocations";
 import { SearchSelect } from "../assets/Microcomponent/SearchSelect";
+import { gstRatesFor, moveRowToGst } from "../utils/gst";
 import { useQuotationPermissions } from "../hooks/useQuotationPermissions";
 import { DiscountInput } from "../reusablecomponents/inputBox/DiscountInput";
 import ImageCard from "../assets/Microcomponent/ImageCard";
@@ -78,7 +79,6 @@ interface ToggleProps {
 }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
-const MAHARASHTRA = "Maharashtra";
 
 const YESTERDAY = (() => {
   const d = new Date();
@@ -334,11 +334,17 @@ const UpdateQuotation = ({ onClear }: { onClear: () => void }) => {
 
   // ── GST ──
   // Outside India it is always IGST, also for countries without states
-  const isInterState =
-    (country !== "" && country !== "India") || (stateVal !== "" && stateVal !== MAHARASHTRA);
-  const cgst_pct = isInterState ? 0 : 9;
-  const sgst_pct = isInterState ? 0 : 9;
-  const igst_pct = isInterState ? 18 : 0;
+  const gstRates = gstRatesFor(country, stateVal);
+  const { cgst_pct, sgst_pct, igst_pct } = gstRates;
+  const isInterState = igst_pct > 0;
+
+  // The products keep their own GST rates, so they must follow the new country or state too
+  const applyGstOf = (newCountry: string, newState: string) => {
+    const newRates = gstRatesFor(newCountry, newState);
+    setDescription((prev) =>
+      prev.map((row) => moveRowToGst(row, gstRates, newRates, discountEnabled ? discountPct : 0)),
+    );
+  };
 
   // ── Geo cascading ──
   const locations = useLocations(country, stateVal);
@@ -705,8 +711,8 @@ const UpdateQuotation = ({ onClear }: { onClear: () => void }) => {
   const handleManualPDF = async () => {
     try {
       setPdfLoading(true);
-      await downloadAsPDF(previewHTML, `Quotation-${quote_no || "draft"}.pdf`);
-      toast.success("PDF downloaded!");
+      const opened = await downloadAsPDF(previewHTML, `Quotation-${quote_no || "draft"}.pdf`);
+      if (!opened) toast.error("PDF generation failed.");
     } catch {
       toast.error("PDF generation failed.");
     } finally {
@@ -1038,6 +1044,7 @@ const UpdateQuotation = ({ onClear }: { onClear: () => void }) => {
                       setcountry(val);
                       setstateVal("");
                       setcity("");
+                      applyGstOf(val, "");
                     }}
                     placeholder="Select"
                   />
@@ -1050,6 +1057,7 @@ const UpdateQuotation = ({ onClear }: { onClear: () => void }) => {
                     onChange={(val) => {
                       setstateVal(val);
                       setcity("");
+                      applyGstOf(country, val);
                     }}
                     allowOther={locations.canTypeState}
                     disabled={!country || locations.hasNoStates}

@@ -187,15 +187,6 @@ export function validateStep1({
   return errors;
 }
 
-export const Imagesfromlocal: string[] = (() => {
-  try {
-    const raw = localStorage.getItem("initialImages");
-    return raw ? JSON.parse(raw) : [];
-  } catch {
-    return [];
-  }
-})();
-
 export const GEO_DATA: Record<string, Record<string, string[]>> = {
   India: {
     "Andhra Pradesh": ["Visakhapatnam", "Vijayawada", "Guntur", "Nellore", "Kurnool"],

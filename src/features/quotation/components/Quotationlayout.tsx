@@ -194,7 +194,6 @@ const Quotationlayout = () => {
       await exportQuotationToPDF(quotationData);
       return response;
     },
-    onSuccess: () => toast.success("Quotation exported successfully!"),
     onError: (err) => toast.error("Failed to export: " + (err?.message || "Unknown error")),
   });
 

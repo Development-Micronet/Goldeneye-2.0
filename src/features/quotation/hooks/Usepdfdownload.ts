@@ -184,6 +184,11 @@
 //  * so output is pixel-perfect. No dialog, no user interaction required.
 //  * ───────────────────────────────────────────────────────────────────────────── */
 
+/**
+ * Opens the print window. Resolves true when it was opened, false when that failed.
+ * The browser does not tell whether the user then chose Save or Cancel, so do not show
+ * a "downloaded" message after this.
+ */
 export function downloadAsPDF(
   htmlContent: string,
   filename: string = "quotation.pdf",

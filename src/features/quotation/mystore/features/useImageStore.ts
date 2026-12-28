@@ -1,6 +1,12 @@
 import { create } from "zustand";
 
-const STORAGE_KEY = "initialImages";
+// Images are kept in memory only, like the rest of the quotation, so a refresh or logout clears
+// them together. Older versions saved them in the browser: remove what is still there.
+try {
+  localStorage.removeItem("initialImages");
+} catch {
+  // storage unavailable
+}
 
 const normalizeImage = (img: any = {}) => ({
   file: img.file || null,
@@ -8,27 +14,6 @@ const normalizeImage = (img: any = {}) => ({
   caption: img.caption || "Map Screenshot",
   supportingfiles: Array.isArray(img.supportingfiles) ? img.supportingfiles : [],
 });
-
-const syncToStorage = (images: any[]) => {
-  try {
-    if (images.length === 0) {
-      localStorage.removeItem(STORAGE_KEY);
-    } else {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(images));
-    }
-  } catch {
-    // storage full or unavailable
-  }
-};
-
-const loadFromStorage = () => {
-  try {
-    const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
-    return Array.isArray(stored) ? stored.map(normalizeImage) : [];
-  } catch {
-    return [];
-  }
-};
 
 interface ImageStore {
   images: any[];
@@ -42,25 +27,22 @@ interface ImageStore {
 }
 
 export const useImageStore = create<ImageStore>((set) => ({
-  images: loadFromStorage(),
+  images: [],
 
   addImage: (imgPayload) =>
     set((state) => {
       const newImages = [...state.images, normalizeImage(imgPayload)];
-      syncToStorage(newImages);
       return { images: newImages };
     }),
 
   setImages: (images) =>
     set(() => {
       const newImages = (images || []).map(normalizeImage);
-      syncToStorage(newImages);
       return { images: newImages };
     }),
 
   clearImages: () =>
     set(() => {
-      syncToStorage([]);
       return { images: [] };
     }),
 
@@ -80,7 +62,6 @@ export const useImageStore = create<ImageStore>((set) => ({
 
       const newImages = [...state.images];
       newImages[index] = { ...img, supportingfiles: filtered };
-      syncToStorage(newImages);
       return { images: newImages };
     }),
 
@@ -95,7 +76,6 @@ export const useImageStore = create<ImageStore>((set) => ({
 
       const newImages = [...state.images];
       newImages[index] = { ...img, supportingfiles: updatedSupporting };
-      syncToStorage(newImages);
       return { images: newImages };
     }),
 
@@ -108,14 +88,12 @@ export const useImageStore = create<ImageStore>((set) => ({
         ...newImages[index],
         caption: caption || "Map Screenshot",
       };
-      syncToStorage(newImages);
       return { images: newImages };
     }),
 
   removeImage: (index) =>
     set((state) => {
       const newImages = state.images.filter((_, i) => i !== index);
-      syncToStorage(newImages);
       return { images: newImages };
     }),
 }));

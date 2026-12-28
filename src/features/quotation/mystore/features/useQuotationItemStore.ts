@@ -26,6 +26,7 @@ interface QuotationItemStore {
   quotationItem: QuotationItem[];
   addQuotationItem: (item?: Partial<QuotationItem>) => void;
   updateQuotationItem: (payload: { index: number; field: string; value: any }) => void;
+  changeAllItems: (change: (item: QuotationItem) => QuotationItem) => void;
   removeQuotationItem: (index: number) => void;
   setQuotationItems: (items: QuotationItem[]) => void;
   /**
@@ -99,6 +100,9 @@ export const useQuotationItemStore = create<QuotationItemStore>((set, get) => ({
       updatedList[index] = updatedItem;
       return { quotationItem: updatedList };
     }),
+
+  changeAllItems: (change) =>
+    set((state) => ({ quotationItem: state.quotationItem.map((item) => change(item)) })),
 
   removeQuotationItem: (index) =>
     set((state) => ({
