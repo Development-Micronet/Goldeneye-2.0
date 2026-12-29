@@ -19,7 +19,13 @@ import { MyIndentMenu } from "./sidebar/menus/MyIndentMenu";
 import { MyOrderMenu } from "./sidebar/menus/MyOrderMenu";
 import { OrbitographyMenu } from "./sidebar/menus/orbitography/OrbitographyMenu";
 import { TaskingMenu } from "./sidebar/menus/TaskingMenu";
-import { useMapSidebarStore } from "../hooks/useMapSidebarStore";
+import { CopernicusAnalyticsMenu } from "./sidebar/menus/CopernicusAnalyticsMenu";
+import {
+  COPERNICUS_SIDEBAR_INDEX,
+  useMapSidebarStore,
+} from "../hooks/useMapSidebarStore";
+import { useProductStore } from "../hooks/useproductStore";
+import { useCopernicusStore } from "../hooks/useCopernicusStore";
 import { useParameter } from "../hooks/useParameter";
 import {
   isArchiveAndGeo3dOnlyUser,
@@ -132,10 +138,24 @@ export default function MapSidebar({
       ];
 
   const filteredItems = sidebarItems;
+  const selectedProvider = useProductStore((state) => state.selectedProvider);
+  const clearAllCopernicus = useCopernicusStore((state) => state.clearAllCopernicus);
+  const isSentinelSelected =
+    !isArchiveAndGeo3dOnly && selectedProvider?.toLowerCase() === "sentinel";
+
+  // Clear Copernicus drawer & overlays whenever provider changes away from Sentinel
+  useEffect(() => {
+    if (!isSentinelSelected) {
+      clearAllCopernicus();
+      if (activeIndex === COPERNICUS_SIDEBAR_INDEX) {
+        setActiveIndex(null);
+      }
+    }
+  }, [isSentinelSelected, activeIndex, setActiveIndex, clearAllCopernicus]);
 
   // Auto-close open sheet if the corresponding item is not permitted / visible
   useEffect(() => {
-    if (activeIndex !== null) {
+    if (activeIndex !== null && activeIndex !== COPERNICUS_SIDEBAR_INDEX) {
       const activeItemExists = filteredItems.some((it) => it.id - 1 === activeIndex);
       if (!activeItemExists) {
         setActiveIndex(null);
@@ -154,6 +174,10 @@ export default function MapSidebar({
   };
 
   const renderSheetContent = (index: number) => {
+    if (index === COPERNICUS_SIDEBAR_INDEX) {
+      return isSentinelSelected ? <CopernicusAnalyticsMenu /> : null;
+    }
+
     const item = filteredItems.find((it) => it.id - 1 === index);
     if (!item) return null;
 
@@ -196,7 +220,9 @@ export default function MapSidebar({
             {/* Header */}
             <div className="flex flex-shrink-0 items-center justify-between border-b border-gray-100 px-4 py-2 sm:py-3">
               <h3 className="text-primary max-w-[70%] truncate text-xs font-semibold sm:text-sm md:text-base">
-                {filteredItems.find((item) => item.id - 1 === activeIndex)?.tooltip}
+                {activeIndex === COPERNICUS_SIDEBAR_INDEX
+                  ? "Copernicus Analytics"
+                  : filteredItems.find((item) => item.id - 1 === activeIndex)?.tooltip}
               </h3>
               <button
                 onClick={() => setActiveIndex(null)}
