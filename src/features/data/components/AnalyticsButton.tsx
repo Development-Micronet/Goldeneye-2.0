@@ -10,9 +10,11 @@ import { toast } from "react-toastify";
 import { useNavigate } from "react-router-dom";
 import { useSelectedAOIStore } from "../hooks/useSelectedAOIStore";
 import { useLayersStore } from "../../../store/useLayersStore";
-import { useMapSidebarStore } from "../hooks/useMapSidebarStore";
+import { useMapSidebarStore, COPERNICUS_SIDEBAR_INDEX } from "../hooks/useMapSidebarStore";
 import { useAuthStore } from "../../../store/useAuthStore";
 import { usePlanStore } from "../hooks/usePlanStore";
+import { useProductStore } from "../hooks/useproductStore";
+import { useParameter } from "../hooks/useParameter";
 
 import { exportAOIWithMapLibre, downloadFile } from "../../../utils/exportAOIGeoTIFF";
 import { useRasterStore } from "../../analytics/store/useRasterStore";
@@ -42,7 +44,16 @@ const AnalyticsButton = () => {
     const addRaster = useRasterStore((state) => state.addRaster);
     const setFitRasterId = useRasterStore((state) => state.setFitRasterId);
 
-    const { activeIndex, toggleArchive, toggleTasking } = useMapSidebarStore();
+    const { activeIndex, toggleArchive, toggleTasking, toggleCopernicus } = useMapSidebarStore();
+    const selectedProvider = useProductStore((state) => state.selectedProvider);
+    const { setTab } = useParameter();
+    const isSentinelSelected =
+        !isArchiveAndGeo3dOnly && selectedProvider?.toLowerCase() === "sentinel";
+
+    const handleCopernicus = () => {
+        setTab("none");
+        toggleCopernicus();
+    };
 
     const handleArchive = () => {
         if (!selectedAOIId) {
@@ -139,6 +150,7 @@ const AnalyticsButton = () => {
 
     const isArchiveOpen = activeIndex === 0;
     const isTaskingOpen = activeIndex === 1;
+    const isCopernicusOpen = activeIndex === COPERNICUS_SIDEBAR_INDEX;
 
     return (
             <div
@@ -191,6 +203,36 @@ const AnalyticsButton = () => {
                             <FiActivity size={14} />
                         )}
                         <span>{loading ? "Generating..." : "Analytics"}</span>
+                    </button>
+                )}
+
+                {/* Copernicus Analytics — Sentinel Provider Only */}
+                {hasAnalytics && isSentinelSelected && (
+                    <button
+                        type="button"
+                        onClick={handleCopernicus}
+                        title={
+                            isCopernicusOpen
+                                ? "Close Copernicus Analytics"
+                                : "Open Copernicus Analytics (Sentinel Only)"
+                        }
+                        className={`flex h-9 cursor-pointer items-center gap-1.5 rounded-full border px-4 text-xs font-semibold shadow-lg transition ${
+                            isCopernicusOpen
+                                ? "border-primary bg-primary text-white hover:bg-[#1f4e57]"
+                                : "border-[#2c6671]/40 bg-white text-[#2c6671] hover:bg-[#EFFBFD]"
+                        }`}
+                    >
+                        <FiActivity size={14} />
+                        <span>Copernicus Analytics</span>
+                        <span
+                            className={`rounded-full px-1.5 py-0.5 text-[9px] font-bold tracking-wide uppercase ${
+                                isCopernicusOpen
+                                    ? "bg-white/20 text-white"
+                                    : "bg-[#EFFBFD] text-[#2c6671]"
+                            }`}
+                        >
+                            Sentinel
+                        </span>
                     </button>
                 )}
 

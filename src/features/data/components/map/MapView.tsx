@@ -51,6 +51,7 @@ import { useArchiveHoverStore } from "../../hooks/useArchiveHoverStore";
 import { usePinnedProductStore } from "../../hooks/usePinnedProductStore";
 import { useSelectedAOIStore } from "../../hooks/useSelectedAOIStore";
 import { useRasterLayers } from "./core/useRasterLayers";
+import { useCopernicusOverlay } from "./core/useCopernicusOverlay";
 
 
 const createOrbitBadgeCanvas = (text: string): HTMLCanvasElement => {
@@ -1844,6 +1845,14 @@ export default function MapView() {
     // Fast clear without firing individual events
     hoverSource.clear(true);
 
+    if (!layers.length) {
+      hoverIntersectionCacheRef.current.clear();
+      if (hoveredProduct) {
+        useArchiveHoverStore.getState().setHoveredProduct(null);
+      }
+      return;
+    }
+
     if (!hoveredProduct?.geometry) return;
 
     // Check cache first (0ms instant return)
@@ -2155,5 +2164,6 @@ export default function MapView() {
   }, [selectedAOIId, selectedAOIMapLayer]);
 
   useRasterLayers(mapState);
+  useCopernicusOverlay(mapState);
   return <div className="h-full w-full" ref={mapRef} id="map-container" />;
 }

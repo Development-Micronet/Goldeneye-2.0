@@ -1,13 +1,21 @@
 import React, { useEffect, useMemo, useState, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, ChevronDown, Crosshair, ImageOff, Loader2, Pin, Plus, ShoppingCart, Upload } from "lucide-react";
+import * as turf from "@turf/turf";
+import { Activity, AlertCircle, ChevronDown, Crosshair, ImageOff, Loader2, Pin, Plus, ShoppingCart, Upload } from "lucide-react";
 import { Tooltip } from "react-tooltip";
 import { toast } from "react-toastify";
 
 import { useAuthStore } from "../../../../../store/useAuthStore";
 import { decryptAESGCM } from "../../../../../utils/dataDecrypt";
 import { useIsCartHidden } from "../../../../../utils/cartPermissions";
-import { isArchiveAndGeo3dOnlyUser } from "../../../../../utils/userAccessPermissions";
+import {
+  isArchiveAndGeo3dOnlyUser,
+  useAllowedServices,
+} from "../../../../../utils/userAccessPermissions";
+import { useMapSidebarStore } from "../../../hooks/useMapSidebarStore";
+import { useCopernicusStore } from "../../../hooks/useCopernicusStore";
+import { useArchiveHoverStore } from "../../../hooks/useArchiveHoverStore";
+import { extractSceneCapabilities } from "../api/copernicus.service";
 import { useParameter } from "../../../hooks/useParameter";
 import { useProductStore } from "../../../hooks/useproductStore";
 import type { ProductResponse } from "../Models/product.types";
@@ -176,7 +184,14 @@ export const ArchiveSearchMenu: React.FC = () => {
   const { providers, selectedProvider, selectedSensors, selectedProductTypes } = useProductStore();
   const { user, accessToken } = useAuthStore();
   const isArchiveAndGeo3dOnly = isArchiveAndGeo3dOnlyUser(user);
+  const { hasService } = useAllowedServices();
+  const openCopernicus = useMapSidebarStore((state) => state.openCopernicus);
+  const openSceneVisualize = useCopernicusStore((state) => state.openSceneVisualize);
   const effectiveProvider = isArchiveAndGeo3dOnly ? "airbus" : selectedProvider;
+  const showCopernicusShortcut =
+    !isArchiveAndGeo3dOnly &&
+    effectiveProvider?.toLowerCase() === "sentinel" &&
+    hasService("analytics");
 
   const provider = effectiveProvider as SatelliteProvider;
   const token = accessToken?.replace("Bearer ", "").trim() || "";
@@ -569,6 +584,63 @@ export const ArchiveSearchMenu: React.FC = () => {
     );
   }
 
+  const inferSentinelCollection = (product: SelectedArchiveProduct): string => {
+    const text = `${product.name || ""} ${product.sensor || ""}`.toLowerCase();
+    if (text.includes("sentinel-1") || text.includes("grd")) return "sentinel-1-grd";
+    if (text.includes("sentinel-3") || text.includes("olci")) return "sentinel-3-olci";
+    if (text.includes("sentinel-5") || text.includes("5p")) return "sentinel-5p-l2";
+    return "sentinel-2-l2a";
+  };
+
+  const handleVisualizeSentinelProduct = (product: SelectedArchiveProduct) => {
+    let bbox: [number, number, number, number] | undefined;
+    try {
+      if (aoi) {
+        const box = turf.bbox({ type: "Feature", geometry: aoi, properties: {} } as any);
+        if (box.length >= 4 && box.every((v) => Number.isFinite(v))) {
+          bbox = [
+            Number(box[0].toFixed(6)),
+            Number(box[1].toFixed(6)),
+            Number(box[2].toFixed(6)),
+            Number(box[3].toFixed(6)),
+          ];
+        }
+      } else if (product.geometry) {
+        const box = turf.bbox({ type: "Feature", geometry: product.geometry, properties: {} } as any);
+        if (box.length >= 4 && box.every((v) => Number.isFinite(v))) {
+          bbox = [
+            Number(box[0].toFixed(6)),
+            Number(box[1].toFixed(6)),
+            Number(box[2].toFixed(6)),
+            Number(box[3].toFixed(6)),
+          ];
+        }
+      }
+    } catch {
+      // fallback to undefined bbox
+    }
+
+    const rawDate = product.acquisitionDate || product.date || "";
+    const parsedDate = rawDate ? String(rawDate).slice(0, 10) : new Date().toISOString().split("T")[0];
+    const sceneCaps = extractSceneCapabilities(product.raw);
+
+    useArchiveHoverStore.getState().setHoveredProduct(null);
+
+    openSceneVisualize({
+      id: String(product.id),
+      name: product.name || String(product.id),
+      collection: inferSentinelCollection(product),
+      date: parsedDate,
+      bbox,
+      cloudCover: product.cloud_cover,
+      thumbnailUrl: product.imageUrl,
+      availableLayers: sceneCaps.available_layers,
+      availableBands: sceneCaps.available_bands,
+      polarizations: sceneCaps.polarizations,
+    });
+    openCopernicus();
+  };
+
   const toolbarButton = "rounded p-1.5 text-gray-500 transition hover:bg-gray-100 hover:text-primary";
   const loadedCount = mappedProducts.length;
 
@@ -583,10 +655,23 @@ export const ArchiveSearchMenu: React.FC = () => {
   return (
     <div className="flex h-full min-h-0 flex-col bg-white">
       {/* Results count, sort and export */}
-      <div className="flex shrink-0 items-center justify-between gap-3 px-4 py-2.5">
-        <span className="text-sm font-semibold text-gray-900">
-          {products?.pagination.total_count ?? 0} results
-        </span>
+      <div className="flex shrink-0 items-center justify-between gap-2 px-4 py-2.5">
+        <div className="flex items-center gap-2">
+          <span className="text-sm font-semibold text-gray-900">
+            {products?.pagination.total_count ?? 0} results
+          </span>
+          {showCopernicusShortcut && (
+            <button
+              type="button"
+              onClick={openCopernicus}
+              title="Open Copernicus Analytics for Sentinel"
+              className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[#2c6671]/30 bg-[#EFFBFD] px-2 py-0.5 text-[11px] font-semibold text-[#2c6671] transition hover:bg-[#d8f3f7]"
+            >
+              <Activity size={12} />
+              <span>Copernicus</span>
+            </button>
+          )}
+        </div>
 
         <div className="flex items-center gap-1.5">
           <label htmlFor="sort" className="text-xs text-gray-600">
@@ -805,6 +890,7 @@ export const ArchiveSearchMenu: React.FC = () => {
             onToggleVisibility={toggleVisibility}
             onFlyToProduct={setFlyToProduct}
             onOrder={setOrderProduct}
+            onVisualize={showCopernicusShortcut ? handleVisualizeSentinelProduct : undefined}
           />
         ))}
 

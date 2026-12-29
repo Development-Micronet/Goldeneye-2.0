@@ -1,6 +1,6 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { toast } from "react-toastify";
-import { Crosshair, ImageOff, Info, Loader2, Pin, ShoppingCart } from "lucide-react";
+import { Crosshair, ImageOff, Info, Layers, Loader2, Pin, ShoppingCart } from "lucide-react";
 
 import { useArchiveProductStore, type SelectedArchiveProduct } from "../store/useArchiveProductStore";
 import { useArchiveHoverStore } from "../../../hooks/useArchiveHoverStore";
@@ -52,6 +52,7 @@ interface ArchiveProductCardProps {
   onToggleVisibility: (product: SelectedArchiveProduct) => void;
   onFlyToProduct: (product: SelectedArchiveProduct) => void;
   onOrder: (product: SelectedArchiveProduct) => void;
+  onVisualize?: (product: SelectedArchiveProduct) => void;
 }
 
 export const ArchiveProductCard: React.FC<ArchiveProductCardProps> = ({
@@ -62,6 +63,7 @@ export const ArchiveProductCard: React.FC<ArchiveProductCardProps> = ({
   onToggleVisibility,
   onFlyToProduct,
   onOrder,
+  onVisualize,
 }) => {
   const setHoveredProduct = useArchiveHoverStore((state) => state.setHoveredProduct);
   const { addPinnedProduct, removePinnedProduct, isPinned } = usePinnedProductStore();
@@ -71,6 +73,14 @@ export const ArchiveProductCard: React.FC<ArchiveProductCardProps> = ({
   const [imageError, setImageError] = useState(false);
 
   const isCartHidden = useIsCartHidden();
+
+  useEffect(() => {
+    return () => {
+      if (useArchiveHoverStore.getState().hoveredProduct?.id === product.id) {
+        useArchiveHoverStore.getState().setHoveredProduct(null);
+      }
+    };
+  }, [product.id]);
 
   const pinned = isPinned(product.id);
   const isImageEmpty = !product.imageUrl && !product.wmts_url;
@@ -212,6 +222,22 @@ export const ArchiveProductCard: React.FC<ArchiveProductCardProps> = ({
           >
             <Info className="h-4 w-4" />
           </button>
+
+          {onVisualize && (
+            <button
+              type="button"
+              onClick={() => {
+                setHoveredProduct(null);
+                onVisualize(product);
+              }}
+              data-tooltip-id="archive-tooltip"
+              data-tooltip-content="Visualize Sentinel bands & compare"
+              className="ml-auto inline-flex cursor-pointer items-center gap-1 rounded border border-[#2c6671]/40 bg-[#EFFBFD] px-2 py-0.5 text-[11px] font-semibold text-[#2c6671] transition hover:bg-[#d8f3f7]"
+            >
+              <Layers className="h-3.5 w-3.5" />
+              <span>Visualize</span>
+            </button>
+          )}
         </div>
       </div>
     </div>
