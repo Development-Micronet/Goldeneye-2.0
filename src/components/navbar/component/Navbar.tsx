@@ -10,7 +10,9 @@ import { useImageStore } from "../../../features/quotation/mystore/features/useI
 import { useQuotationItemStore } from "../../../features/quotation/mystore/features/useQuotationItemStore";
 import { getDraft, useDraftKey } from "../../../features/quotation/hooks/useQuotationDraft";
 import { toast } from "react-toastify";
-import { useProductStore } from "../../../features/data/hooks/useproductStore";
+import { captureProductImages } from "../../../features/data/utils/captureProductImages";
+import CaptureProgress from "./CaptureProgress";
+import { isProviderSelected, useProductStore } from "../../../features/data/hooks/useproductStore";
 import { useArchiveProductStore } from "../../../features/data/components/sidebar/store/useArchiveProductStore";
 import { useMapStore } from "../../../features/data/store/useMapStore";
 import { usePlanStore } from "../../../features/data/hooks/usePlanStore";
@@ -45,6 +47,9 @@ export default function Navbar() {
   const roleName = user?.roleName?.toLowerCase() || "";
   const captureScreenshot = useScreenshotStore((state) => state.captureScreenshot);
   const setImages = useImageStore((state) => state.setImages);
+  // While the product pictures are being taken
+  const captureRef = useRef<AbortController | null>(null);
+  const [captureStep, setCaptureStep] = useState<{ current: number; total: number } | null>(null);
   const { allowedServices, hasService } = useAllowedServices();
   // "Continue Quotation" is only in the menu while a new quotation is being made
   const draft = getDraft(useDraftKey("create"));
@@ -370,6 +375,7 @@ export default function Navbar() {
   };
 
   const handleAddQuotation = async () => {
+    if (captureRef.current) return;
     if (location.pathname !== "/data") {
       toast.info("Please go to the Data page to select products and add to quotation.");
       navigate("/data");
@@ -384,27 +390,67 @@ export default function Navbar() {
       .quotationItem.some((row) => unselectedKeys.includes(row.archiveKey ?? ""));
 
     if (!hasProducts && !hasUnselected) {
-      toast.warn("Please draw an AOI on the map and select products from search results first.");
+      toast.warn(
+        isProviderSelected(useProductStore.getState())
+          ? "Please draw an AOI on the map and select products from search results first."
+          : "Provider is not selected.",
+      );
       return;
     }
 
-    const screenshotResult = await captureScreenshot();
-    if (screenshotResult.cancelled) {
+    // One picture per selected product. Products that already have one keep it, and a picture that
+    // the user deleted from the quotation does not come back.
+    const { selectedProducts } = useArchiveProductStore.getState();
+    const keysInQuotation = useQuotationItemStore
+      .getState()
+      .quotationItem.flatMap((row) => row.archiveKey ?? []);
+    useImageStore.getState().forgetDeletedPictures(keysInQuotation);
+    const { images, deletedPictures } = useImageStore.getState();
+    const skip = new Set([...images.map((img) => img.archiveKey), ...deletedPictures]);
+    const toCapture = selectedProducts.filter((p) => !skip.has(p.archiveKey));
+    let newImages: any[] = [];
+    let cancelled = false;
+
+    if (toCapture.length > 0) {
+      const controller = new AbortController();
+      captureRef.current = controller;
+      const result = await captureProductImages(toCapture, {
+        signal: controller.signal,
+        onProgress: (current, total) => setCaptureStep({ current, total }),
+      });
+      captureRef.current = null;
+      setCaptureStep(null);
+
+      if (result.wrongTab) {
+        toast.error(
+          "You shared another tab or window, so nothing was added. Click Add Quotation Item again and share this tab.",
+          { autoClose: 8000 },
+        );
+        return;
+      }
+      cancelled = result.cancelled;
+      newImages = result.images;
+      if (result.failed.length > 0) {
+        toast.warn(`No picture was taken for: ${result.failed.join(", ")}. The full image could not be loaded or captured.`);
+      }
+      if (result.withoutFiles.length > 0) {
+        toast.warn(
+          `KML or HTML could not be added for: ${result.withoutFiles.join(", ")}. You can add it by hand.`,
+        );
+      }
+    } else if (hasProducts && selectedProducts.length === 0) {
+      const screenshotResult = await captureScreenshot();
+      cancelled = Boolean(screenshotResult.cancelled);
+      const captured = screenshotResult?.payload?.base64;
+      if (captured) newImages = [{ dataUrl: captured, caption: "Map Screenshot" }];
+      else if (!cancelled) toast.warn("The map screenshot could not be taken.");
+    }
+
+    if (cancelled) {
       toast.info("Cancelled. No products were added to the quotation.");
       return;
     }
-    const captured = screenshotResult?.payload?.base64 ?? null;
     const otherData = JSON.parse(sessionStorage.getItem("filter") || "{}");
-
-    if (captured) {
-      toast.success("✅ Map screenshot captured!");
-      setImages([
-        {
-          dataUrl: captured,
-          caption: `Map Screenshot`,
-        },
-      ]);
-    }
 
     const formattedItems = formatQuotationItems(
       data,
@@ -419,6 +465,22 @@ export default function Navbar() {
     const { added, removed } = useQuotationItemStore
       .getState()
       .syncArchiveItems(formattedItems, unselectedKeys);
+    useArchiveProductStore.setState({ unselectedKeys: [] });
+
+    // The pictures of removed products go away too
+    const inQuotation = new Set(
+      useQuotationItemStore.getState().quotationItem.map((row) => row.archiveKey),
+    );
+    const isNewMap = newImages.some((img) => !img.archiveKey);
+    setImages([
+      ...newImages.filter((img) => !img.archiveKey),
+      ...useImageStore
+        .getState()
+        .images.filter((img) =>
+          img.archiveKey ? inQuotation.has(img.archiveKey) : img.file || !isNewMap,
+        ),
+      ...newImages.filter((img) => img.archiveKey),
+    ]);
 
     navigate("/quotation?view=create");
     if (added) toast.success("✅ Products added to quotation successfully!");
@@ -863,6 +925,10 @@ export default function Navbar() {
             </div>
           </div>
         </div>
+      )}
+
+      {captureStep && (
+        <CaptureProgress {...captureStep} onCancel={() => captureRef.current?.abort()} />
       )}
     </nav>
   );

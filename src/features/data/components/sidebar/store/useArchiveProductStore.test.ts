@@ -39,3 +39,21 @@ it("remembers all of them after Deselect all, until they are selected again", ()
   store().selectAllProducts(quotation);
   expect(store().unselectedKeys).toEqual([]);
 });
+
+it("keeps the selection for the same search, and clears it for another search", () => {
+  store().startSearch("one");
+  store().selectAllProducts(quotation);
+  store().startSearch("one");
+  expect(selected()).toEqual(["a", "b", "c"]);
+  store().startSearch("two");
+  expect(selected()).toEqual([]);
+});
+
+it("back from the quotation: unselects only what was deleted there", () => {
+  store().selectAllProducts([...quotation, product("new")]);
+  store().leavePage(["area1|a", "area1|b", "area1|c"]);
+  store().returnToPage(["area1|a", "area1|c"]);
+  expect(selected()).toEqual(["a", "c", "new"]);
+  store().returnToPage([]); // nothing more was deleted
+  expect(selected()).toEqual(["a", "c", "new"]);
+});

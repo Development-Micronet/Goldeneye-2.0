@@ -14,9 +14,10 @@ interface ScreenshotStore {
   clearScreenshot: () => void;
 }
 
-class ScreenshotCancelled extends Error {}
+export class ScreenshotCancelled extends Error {}
 
-const captureMapCanvas = (): string | null => {
+/** The map as a picture. Null when a server on the map does not let its images be read. */
+export const readMapCanvas = (scale = 1): HTMLCanvasElement | null => {
   try {
     const viewport =
       document.querySelector(".ol-viewport") ||
@@ -34,11 +35,12 @@ const captureMapCanvas = (): string | null => {
     const height = viewportRect.height || viewport.clientHeight || 800;
 
     const compositeCanvas = document.createElement("canvas");
-    compositeCanvas.width = width;
-    compositeCanvas.height = height;
+    compositeCanvas.width = Math.round(width * scale);
+    compositeCanvas.height = Math.round(height * scale);
     const ctx = compositeCanvas.getContext("2d");
     if (!ctx) return null;
 
+    ctx.scale(scale, scale);
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, width, height);
 
@@ -61,7 +63,8 @@ const captureMapCanvas = (): string | null => {
 
     if (drawnCount === 0) return null;
 
-    return compositeCanvas.toDataURL("image/png");
+    ctx.getImageData(0, 0, 1, 1); // fails when the map cannot be read
+    return compositeCanvas;
   } catch (e: any) {
     if (e?.name === "SecurityError") {
       console.warn(
@@ -74,39 +77,21 @@ const captureMapCanvas = (): string | null => {
   }
 };
 
-const captureWithDisplayMedia = async (): Promise<string | null> => {
+/** Asks the user to share this tab. Null when the browser cannot do it. */
+export const openTabStream = async (): Promise<MediaStream | null> => {
   try {
-    const stream = await navigator.mediaDevices.getDisplayMedia({
+    return await navigator.mediaDevices.getDisplayMedia({
       video: {
         displaySurface: "browser",
+        cursor: "never",
         width: { ideal: window.screen.width },
         height: { ideal: window.screen.height },
       },
       audio: false,
       preferCurrentTab: true,
       selfBrowserSurface: "include",
+      surfaceSwitching: "exclude", // no change to another tab while pictures are taken
     } as any);
-
-    const video = document.createElement("video");
-    video.srcObject = stream;
-    video.muted = true;
-
-    await new Promise((resolve, reject) => {
-      video.onloadedmetadata = () => video.play().then(resolve).catch(reject);
-      video.onerror = reject;
-    });
-
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    await new Promise((resolve) => setTimeout(resolve, 250));
-
-    const canvas = document.createElement("canvas");
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
-    canvas.getContext("2d")?.drawImage(video, 0, 0);
-
-    stream.getTracks().forEach((track) => track.stop());
-
-    return canvas.toDataURL("image/png");
   } catch (e: any) {
     // The same error is also given when the computer blocks screen capture: that is not a Cancel
     if (e?.name === "NotAllowedError" && !/system|policy/i.test(e.message)) {
@@ -114,6 +99,91 @@ const captureWithDisplayMedia = async (): Promise<string | null> => {
     }
     console.error("DisplayMedia capture fallback error:", e);
     return null;
+  }
+};
+
+const playStream = async (stream: MediaStream) => {
+  const video = document.createElement("video");
+  video.srcObject = stream;
+  video.muted = true;
+
+  await new Promise((resolve, reject) => {
+    video.onloadedmetadata = () => video.play().then(resolve).catch(reject);
+    video.onerror = reject;
+    // A tab that is not drawn, or sharing that has ended, never gives a picture
+    setTimeout(() => reject(new Error("The shared tab gives no picture")), 5000);
+  });
+  return video;
+};
+
+const frameOf = (video: HTMLVideoElement) => {
+  const canvas = document.createElement("canvas");
+  canvas.width = video.videoWidth;
+  canvas.height = video.videoHeight;
+  canvas.getContext("2d", { willReadFrequently: true })?.drawImage(video, 0, 0);
+  return canvas;
+};
+
+const MARKER_SIZE = 24;
+
+/**
+ * One picture of the whole page from a shared tab, without messages and the elements marked with
+ * data-hide-in-picture. Null when something else than this tab is shared, so a picture of another
+ * tab or window is never used.
+ */
+export const grabTabFrame = async (stream: MediaStream): Promise<HTMLCanvasElement | null> => {
+  // opacity, not display: the element still covers the page, so nothing below gets a hover style
+  const hidden = document.createElement("style");
+  hidden.textContent =
+    "[data-hide-in-picture],.Toastify{opacity:0!important;transition:none!important}";
+  const marker = document.createElement("div");
+  marker.style.cssText =
+    `position:fixed;left:0;top:0;z-index:2147483647;pointer-events:none;` +
+    `width:${MARKER_SIZE}px;height:${MARKER_SIZE}px;background:rgb(255,0,255)`;
+
+  try {
+    const video = await playStream(stream);
+    const surface = stream.getVideoTracks()[0]?.getSettings().displaySurface;
+    if (surface && surface !== "browser") return null; // a window or the whole screen
+    let frame = frameOf(video);
+
+    const hasMarker = () => {
+      const middle = Math.round((MARKER_SIZE / 2) * (frame.width / window.innerWidth));
+      const pixel = frame.getContext("2d")?.getImageData(middle, middle, 1, 1).data;
+      return Boolean(pixel && pixel[0] > 180 && pixel[1] < 80 && pixel[2] > 180);
+    };
+    const waitForMarker = async (shown: boolean) => {
+      const end = Date.now() + 4000;
+      do {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        frame = frameOf(video);
+      } while (hasMarker() !== shown && Date.now() < end);
+      return hasMarker() === shown;
+    };
+
+    document.head.append(hidden);
+    // A mark in the corner of this page must come and go in the video. Then it is this tab, and
+    // the picture is up to date (the shared video is a little late).
+    document.body.append(marker);
+    if (!(await waitForMarker(true))) return null;
+    marker.remove();
+    return (await waitForMarker(false)) ? frame : null;
+  } catch (e) {
+    console.error("Tab picture failed:", e);
+    return null;
+  } finally {
+    marker.remove();
+    hidden.remove();
+  }
+};
+
+const captureWithDisplayMedia = async (): Promise<string | null> => {
+  const stream = await openTabStream();
+  if (!stream) return null;
+  try {
+    return (await grabTabFrame(stream))?.toDataURL("image/png") ?? null;
+  } finally {
+    stream.getTracks().forEach((track) => track.stop());
   }
 };
 
@@ -129,7 +199,7 @@ export const useScreenshotStore = create<ScreenshotStore>((set) => ({
     set({ loading: true, error: null });
     try {
       // 1. Try silent direct OpenLayers map canvas export with exact bounding rect positioning
-      let base64 = captureMapCanvas();
+      let base64 = readMapCanvas()?.toDataURL("image/png") ?? null;
 
       // 2. Fallback to DisplayMedia stream if map canvas capture returns empty/invalid
       if (!base64 || base64.length < 1000) {

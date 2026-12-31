@@ -30,10 +30,20 @@ interface ArchiveProductStore {
   loadingProductIds: string[];
   /** Unselected since the list was opened. "Add Quotation Item" removes them from the quotation. */
   unselectedKeys: string[];
+  /** The search the selection belongs to. */
+  searchKey: string;
+  /** What was in the quotation when the user went to another page. */
+  quotationKeysOnLeave: string[];
   /** Kept here, not in the panel, so the list has the same order after visiting another page. */
   sortBy: ProductSearchPayload["sortBy"];
 
   setSortBy: (sortBy: ProductSearchPayload["sortBy"]) => void;
+  /** Another search starts without selected products. The same search keeps them. */
+  startSearch: (searchKey: string) => void;
+  /** The user goes to another page. The selection is kept. */
+  leavePage: (quotationKeys: string[]) => void;
+  /** Back from another page: unselects what was deleted from the quotation, or was submitted. */
+  returnToPage: (quotationKeys: string[]) => void;
   /** Selects products that are in the quotation, except the ones the user has unselected. */
   selectFromQuotation: (products: SelectedArchiveProduct[]) => void;
   addProduct: (product: SelectedArchiveProduct) => void;
@@ -61,9 +71,32 @@ export const useArchiveProductStore = create<ArchiveProductStore>((set, get) => 
   visibleProducts: [],
   loadingProductIds: [],
   unselectedKeys: [],
+  searchKey: "",
+  quotationKeysOnLeave: [],
   sortBy: "-date", // "Default (Date & Cloud)"
 
   setSortBy: (sortBy) => set({ sortBy }),
+
+  startSearch: (searchKey) => {
+    if (searchKey === get().searchKey) return;
+    get().clearProducts();
+    set({ searchKey, quotationKeysOnLeave: [] });
+  },
+
+  leavePage: (quotationKeysOnLeave) => set({ quotationKeysOnLeave }),
+
+  returnToPage: (quotationKeys) =>
+    set((state) => {
+      const deleted = new Set(state.quotationKeysOnLeave);
+      quotationKeys.forEach((key) => deleted.delete(key));
+      if (!deleted.size) return { quotationKeysOnLeave: [] };
+      const keep = (product: SelectedArchiveProduct) => !deleted.has(product.archiveKey);
+      return {
+        quotationKeysOnLeave: [],
+        selectedProducts: state.selectedProducts.filter(keep),
+        visibleProducts: state.visibleProducts.filter(keep),
+      };
+    }),
 
   selectFromQuotation: (products) =>
     set((state) => {

@@ -6,6 +6,7 @@ interface SupportingFile {
   name: string;
   fileType: "kml" | "html" | "jpg";
   file?: File;
+  url?: string;
 }
 
 interface ImageData {
@@ -102,6 +103,8 @@ const ImageCard: React.FC<ImageCardProps> = ({
                     key={type}
                     type={type}
                     name={attached?.name}
+                    url={attached?.url}
+                    file={attached?.file}
                     onPick={(file) => attachFile(index, file, type)}
                     onRemove={attached && (() => detachFile(index, type))}
                   />

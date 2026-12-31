@@ -184,6 +184,8 @@
 //  * so output is pixel-perfect. No dialog, no user interaction required.
 //  * ───────────────────────────────────────────────────────────────────────────── */
 
+import { escapeHtml } from "../utils/escapeHtml";
+
 /**
  * Opens the print window. Resolves true when it was opened, false when that failed.
  * The browser does not tell whether the user then chose Save or Cancel, so do not show
@@ -227,7 +229,7 @@ export function downloadAsPDF(
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
-<title>${filename}</title>
+<title>${escapeHtml(filename)}</title>
 
 ${styleBlocks}
 

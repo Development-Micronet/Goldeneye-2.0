@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAuthStore } from "../../../store/useAuthStore";
 
 type Draft = Record<string, any>;
@@ -21,8 +21,15 @@ export function useDraftState<T>(key: string, field: string, initial: T) {
     return draft && field in draft ? draft[field] : initial;
   });
   const [value] = state;
+  const savedKey = useRef("");
 
-  useEffect(() => saveDraft(key, { ...getDraft(key), [field]: value }), [key, field, value]);
+  useEffect(() => {
+    // After submit the form is open for a moment without its draft. What changes then belongs to
+    // the finished quotation, and must not become the start of the next one.
+    if (savedKey.current === key && !getDraft(key)) return;
+    savedKey.current = key;
+    saveDraft(key, { ...getDraft(key), [field]: value });
+  }, [key, field, value]);
 
   return state;
 }

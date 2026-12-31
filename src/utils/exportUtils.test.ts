@@ -5,6 +5,7 @@ import {
   exportLayersAsShapefile,
   generateKMLString,
   getLayersFeatureCollection,
+  linkToFile,
 } from "./exportUtils";
 import type { DrawnLayer } from "../store/useLayersStore";
 
@@ -95,5 +96,16 @@ describe("exportUtils", () => {
     expect(fileNames.some((f) => f.endsWith(".dbf"))).toBe(true);
     expect(fileNames.some((f) => f.endsWith(".prj"))).toBe(true);
     expect(fileNames.some((f) => f.endsWith(".cpg"))).toBe(true);
+  });
+
+  it("links to pictures, and never to a file that the browser would run", () => {
+    const typeOfLink = (type: string) => {
+      linkToFile(new File(["x"], "file", { type }));
+      return createdBlobs.pop()?.blob.type;
+    };
+    expect(typeOfLink("image/png")).toBe("image/png");
+    for (const type of ["text/html", "image/svg+xml", "application/xhtml+xml", ""]) {
+      expect(typeOfLink(type)).toBe("application/octet-stream");
+    }
   });
 });

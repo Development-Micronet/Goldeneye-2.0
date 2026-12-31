@@ -1,5 +1,12 @@
 import { create } from "zustand";
-import { buildTechSpecs, isSwathSpec, renameSwath } from "../../utils/Buildtechnicalspecification";
+import {
+  buildTechSpecs,
+  dropdownText,
+  followTypedSpec,
+  isDropdownField,
+  renameProduct,
+  setDropdownSpec,
+} from "../../utils/Buildtechnicalspecification";
 
 const calculateAmount = (area: any, price: any) =>
   (parseFloat(area) || 0) * (parseFloat(price) || 0);
@@ -40,6 +47,8 @@ interface QuotationItemStore {
   resetQuotationItems: () => void;
   addTechSpec: (payload: { index: number }) => void;
   updateTechSpec: (payload: { index: number; specIndex: number; value: any }) => void;
+  /** The user has finished typing this line. */
+  finishTechSpec: (payload: { index: number; specIndex: number }) => void;
   removeTechSpec: (payload: { index: number; specIndex: number }) => void;
   setTechSpecs: (payload: { index: number; specs: any[] }) => void;
 }
@@ -79,22 +88,21 @@ export const useQuotationItemStore = create<QuotationItemStore>((set, get) => ({
       if (!state.quotationItem[index]) return state;
 
       const updatedList = [...state.quotationItem];
-      const updatedItem = { ...updatedList[index], [field]: value };
+      const updatedItem =
+        field === "item"
+          ? renameProduct(updatedList[index], value)
+          : { ...updatedList[index], [field]: value };
 
       if (field === "area" || field === "price") {
         updatedItem.amount = calculateAmount(updatedItem.area, updatedItem.price);
       }
-      if (field === "geometricprocessing" || field === "spectralbands" || field === "task_type") {
-        // Keep the swath the user has now, e.g. "Standard"
-        const swath = updatedItem.techSpecs?.find(isSwathSpec);
-        updatedItem.techSpecs = buildTechSpecs(
-          updatedItem.item,
-          updatedItem.geometricprocessing,
-          updatedItem.spectralbands,
-        ).map((spec) => (swath && isSwathSpec(spec) ? swath : spec));
-      }
-      if (field === "item") {
-        updatedItem.techSpecs = renameSwath(updatedItem.techSpecs, updatedList[index].item, value);
+      if (isDropdownField(field)) {
+        // Only the line of this dropdown: the user can have typed or deleted the other lines
+        updatedItem.techSpecs = setDropdownSpec(
+          updatedItem.techSpecs,
+          field,
+          dropdownText(updatedItem.item, field, value),
+        );
       }
 
       updatedList[index] = updatedItem;
@@ -158,6 +166,13 @@ export const useQuotationItemStore = create<QuotationItemStore>((set, get) => ({
 
       return { quotationItem: updatedList };
     }),
+
+  finishTechSpec: ({ index, specIndex }) =>
+    set((state) => ({
+      quotationItem: state.quotationItem.map((item, i) =>
+        i === index ? followTypedSpec(item, specIndex) : item,
+      ),
+    })),
 
   removeTechSpec: ({ index, specIndex }) =>
     set((state) => {

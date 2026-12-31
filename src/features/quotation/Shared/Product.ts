@@ -30,7 +30,6 @@ export const GeometricProcessing: Option[] = [
   { Label: "Ortho", Value: "Ortho" },
   { Label: "Projected", Value: "Projected" },
   { Label: "Primary", Value: "Primary" },
-  { Label: "Pansharpened", Value: "Pansharpened" },
 ];
 
 export const TechnicalSpecification: string[] = [
@@ -217,7 +216,12 @@ export const productData: ProductData[] = [
 export function getSpectralProcessing(productName?: string | null): SpectralProcessing | null {
   if (!productName) return null;
 
-  const name = productName.toLowerCase().replace(/\s+/g, "");
+  // Archive Search writes "Pléiades", the product list "Pleiades"
+  const name = productName
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, "");
 
   const exactMatch = productData.find((product) => {
     const productNameNormalized = product.name.toLowerCase().replace(/\s+/g, "");
@@ -242,3 +246,24 @@ export function getSpectralProcessing(productName?: string | null): SpectralProc
 
   return exactMatch?.spectral_processing ?? null;
 }
+
+const allSpectralValues = productData.flatMap((product) => product.spectral_processing.values);
+
+const spectralOptions = (productName?: string | null) =>
+  getSpectralProcessing(productName)?.values ?? [];
+
+/**
+ * The full name of a spectral option, as saved in the quotation: "bundle" -> "Bundle: Panchromatic..."
+ * It has the resolution of the product, so a value that is not an option of it stays as it is.
+ */
+export const spectralLabel = (productName: string | null | undefined, value = ""): string =>
+  spectralOptions(productName).find(({ id }) => id === value)?.label ?? value;
+
+/**
+ * The option of the dropdown for a saved value: a full name, or the short id of old quotations.
+ * The value itself when the product does not have that option.
+ */
+export const spectralId = (productName: string | null | undefined, value = ""): string => {
+  const id = allSpectralValues.find(({ label }) => label === value)?.id ?? value;
+  return spectralOptions(productName).some((option) => option.id === id) ? id : value;
+};

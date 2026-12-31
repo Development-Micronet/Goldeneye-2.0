@@ -6,13 +6,9 @@ import {
     MARKETS,
     apiErrorMessage,
     earliestAcquisitionDate,
-    ORDER_LABELS,
-    ORDER_OPTIONS,
     buildIndentPayload,
     buildOrderPayload,
     canPlaceOrder,
-    defaultProduction,
-    labelFor,
     orderEndpointFor,
     submitTaskingIndent,
     submitTaskingOrder,
@@ -20,12 +16,14 @@ import {
 import type {
     AcquisitionMode,
     MissionKey,
-    OrderFieldKey,
     ProgTypeKey,
     TaskingFeasibility,
     TaskingOrderForm as OrderFormValues,
     TaskingSegment,
 } from "../../api/Tasking.service";
+import { productionValues, selectedLabel } from "../../api/OrderOptions.service";
+import { useProduction } from "../../../../hooks/useProduction";
+import { ProductionFields } from "../ProductionFields";
 import { useAuthStore } from "../../../../../../store/useAuthStore";
 
 /* ------------------------------------------------------------------ */
@@ -126,6 +124,8 @@ interface TaskingOrderFormProps {
     endDate: string;
     cloudCover: number;
     maxIncidence: number;
+    /** The production values of the request that is ordered. */
+    requested?: Record<string, string>;
     onCancel: () => void;
     onSubmitted: () => void;
 }
@@ -142,6 +142,7 @@ export const TaskingOrderForm: React.FC<TaskingOrderFormProps> = ({
     endDate,
     cloudCover,
     maxIncidence,
+    requested,
     onCancel,
     onSubmitted,
 }) => {
@@ -161,8 +162,11 @@ export const TaskingOrderForm: React.FC<TaskingOrderFormProps> = ({
     // The order carries its own window, and it faces the same lead-time rule.
     const minStart = useMemo(() => earliestAcquisitionDate(), []);
 
+    const aoi = { type: "Polygon" as const, coordinates: rings };
+    const production = useProduction(mission, acquisitionMode, aoi, requested);
+    const licence = production.inputs.find((input) => input.key === "licence");
+
     const [form, setForm] = useState<OrderFormValues>({
-        ...defaultProduction(),
         acquisitionStartDate: startDate,
         acquisitionEndDate: endDate,
         maxCloudCover: cloudCover,
@@ -199,12 +203,13 @@ export const TaskingOrderForm: React.FC<TaskingOrderFormProps> = ({
         setIsSubmitting(true);
 
         const context = {
-            aoi: { type: "Polygon" as const, coordinates: rings },
+            aoi,
             mission,
             progType,
             acquisitionMode,
             segment,
             feasibility,
+            production: productionValues(production.inputs),
         };
 
         try {
@@ -232,7 +237,7 @@ export const TaskingOrderForm: React.FC<TaskingOrderFormProps> = ({
 
     // Ortho at a wide angle degrades geometry, so warn before committing.
     const showAngleWarning =
-        form.processing_level === "ortho" &&
+        production.inputs.some(({ key, value }) => key === "geometric_processing" && value === "ortho") &&
         ((segment?.incidenceAngle ?? form.maxIncidenceAngle) > 20);
 
     return (
@@ -256,33 +261,25 @@ export const TaskingOrderForm: React.FC<TaskingOrderFormProps> = ({
                 isOpen={step === 1}
                 onToggle={() => setStep(step === 1 ? 0 : 1)}
             >
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    {(Object.keys(ORDER_OPTIONS) as OrderFieldKey[]).map((key) => (
-                        <div key={key}>
-                            <label className={labelStyle} htmlFor={`order-${key}`}>
-                                {ORDER_LABELS[key]}
-                            </label>
-                            <select
-                                id={`order-${key}`}
-                                value={form[key]}
-                                onChange={(event) => set(key, event.target.value)}
-                                className={field}
-                            >
-                                {ORDER_OPTIONS[key].map((option) => (
-                                    <option key={option.value} value={option.value}>
-                                        {option.label}
-                                    </option>
-                                ))}
-                            </select>
-                        </div>
-                    ))}
+                <div className="space-y-3 text-xs">
+                    <ProductionFields
+                        production={production}
+                        idPrefix="order"
+                        labelStyle={labelStyle}
+                        fieldStyle={field}
+                    />
                 </div>
 
                 <div className="flex items-center gap-2 pt-1">
                     <button type="button" onClick={onCancel} className={outlineButton}>
                         Cancel
                     </button>
-                    <button type="button" onClick={() => setStep(2)} className={solidButton}>
+                    <button
+                        type="button"
+                        onClick={() => setStep(2)}
+                        disabled={!production.isReady}
+                        className={solidButton}
+                    >
                         Proceed
                     </button>
                 </div>
@@ -524,8 +521,11 @@ export const TaskingOrderForm: React.FC<TaskingOrderFormProps> = ({
                                     : `≤ ${form.maxIncidenceAngle}°`
                             }
                         />
-                        <Detail label="Processing" value={labelFor("processing_level", form.processing_level)} />
-                        <Detail label="Format" value={labelFor("image_format", form.image_format)} />
+                        {production.inputs
+                            .filter((input) => input !== licence)
+                            .map((input) => (
+                                <Detail key={input.key} label={input.label} value={selectedLabel(input)} />
+                            ))}
                     </div>
                 </div>
 
@@ -545,8 +545,13 @@ export const TaskingOrderForm: React.FC<TaskingOrderFormProps> = ({
                         className="accent-primary mt-0.5"
                     />
                     <span>
-                        I have read and accept the product licence —{" "}
-                        <span className="font-semibold text-slate-900">{labelFor("licence", form.licence)}</span>
+                        I have read and accept the product licence
+                        {licence && (
+                            <>
+                                {" — "}
+                                <span className="font-semibold text-slate-900">{selectedLabel(licence)}</span>
+                            </>
+                        )}
                     </span>
                 </label>
 
@@ -571,6 +576,10 @@ export const TaskingOrderForm: React.FC<TaskingOrderFormProps> = ({
                     </p>
                 )}
 
+                {!detailsReady && (
+                    <p className="text-[11px] text-red-600">Please complete the Order details step first.</p>
+                )}
+
                 <div className="flex items-center gap-2 pt-1">
                     <button type="button" onClick={() => setStep(2)} className={outlineButton}>
                         Back
@@ -581,7 +590,13 @@ export const TaskingOrderForm: React.FC<TaskingOrderFormProps> = ({
                     <button
                         type="button"
                         onClick={submit}
-                        disabled={!acceptedLicence || !acceptedTerms || isSubmitting}
+                        disabled={
+                            !production.isReady ||
+                            !detailsReady ||
+                            !acceptedLicence ||
+                            !acceptedTerms ||
+                            isSubmitting
+                        }
                         className={`${solidButton} flex items-center gap-1.5`}
                     >
                         {isSubmitting && <Loader2 size={13} className="animate-spin" />}

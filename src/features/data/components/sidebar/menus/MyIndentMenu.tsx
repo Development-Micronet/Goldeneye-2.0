@@ -704,6 +704,7 @@ export const MyIndentMenu: React.FC = () => {
       endDate: acqEnd.slice(0, 10),
       cloudCover,
       maxIncidence: incidenceAngle,
+      requested: Object.fromEntries(Object.entries(item).map(([key, value]) => [key, String(value)])),
     };
   };
 

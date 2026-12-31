@@ -1291,6 +1291,7 @@ export default function MapView() {
     const source = new XYZ({
       url: sourceUrl,
       attributions,
+      crossOrigin: "anonymous", // so the map can be saved as a picture
     });
 
     baseLayer.setSource(source);
@@ -1520,14 +1521,29 @@ export default function MapView() {
         }
 
         const staticLayer = new ImageLayer({
-          source: new ImageStatic({
+          opacity: 1,
+          zIndex: 20,
+          properties: { productId: product.id, fitExtent: geometry.getExtent() },
+        });
+
+        // "anonymous" lets the map be saved as a picture. Servers that do not allow it get a
+        // normal request, so the image is still shown.
+        const setImageSource = (crossOrigin: "anonymous" | null) => {
+          const source = new ImageStatic({
             url: product.imageUrl,
             imageExtent: geometry.getExtent(),
             projection: "EPSG:4326",
-          }),
-          opacity: 1,
-          zIndex: 20,
-        });
+            crossOrigin,
+          });
+          source.once("imageloadend", () => staticLayer.set("imageState", "loaded"));
+          source.once("imageloaderror", () => {
+            if (signal.aborted) return;
+            if (crossOrigin) setImageSource(null);
+            else staticLayer.set("imageState", "failed");
+          });
+          staticLayer.setSource(source);
+        };
+        setImageSource("anonymous");
 
         // Do NOT crop imageUrl - render directly on map
         mapInstance.current.addLayer(staticLayer);
@@ -1591,6 +1607,7 @@ export default function MapView() {
                       preload: 0,
                       opacity: 1,
                       zIndex: 21,
+                      properties: { productId: product.id, fitExtent: targetClipGeom?.getExtent() },
                     });
 
                     // Crop ONLY WMTS to the common area
@@ -1611,9 +1628,11 @@ export default function MapView() {
                     wmtsLoaded = true;
 
                     wmtsLayer.getSource()?.on("tileloadend", () => {
+                      wmtsLayer.set("imageState", "loaded");
                       useArchiveProductStore.getState().setProductLoading(product.id, false);
                     });
                     wmtsLayer.getSource()?.on("tileloaderror", () => {
+                      if (!wmtsLayer.get("imageState")) wmtsLayer.set("imageState", "failed");
                       useArchiveProductStore.getState().setProductLoading(product.id, false);
                     });
                   }
@@ -1664,6 +1683,7 @@ export default function MapView() {
                     }),
                     opacity: 0.9,
                     zIndex: 21,
+                    properties: { productId: product.id, fitExtent: targetClipGeom?.getExtent() },
                   });
 
                   // Crop ONLY WMS to the common area
@@ -1683,6 +1703,8 @@ export default function MapView() {
                   productLayersRef.current.set(`${product.id}_wmts`, wmsLayer);
                   wmtsLoaded = true;
 
+                  wmsLayer.getSource()?.on("imageloadend", () => wmsLayer.set("imageState", "loaded"));
+                  wmsLayer.getSource()?.on("imageloaderror", () => wmsLayer.set("imageState", "failed"));
                   wmsLayer.getSource()?.once("imageloadend", () => {
                     useArchiveProductStore.getState().setProductLoading(product.id, false);
                   });

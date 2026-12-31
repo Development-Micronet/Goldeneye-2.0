@@ -9,6 +9,8 @@ try {
 }
 
 const normalizeImage = (img: any = {}) => ({
+  /** Set on the picture of an archive product: the product it belongs to. */
+  archiveKey: img.archiveKey || undefined,
   file: img.file || null,
   dataUrl: img.dataUrl || null,
   caption: img.caption || "Map Screenshot",
@@ -17,6 +19,8 @@ const normalizeImage = (img: any = {}) => ({
 
 interface ImageStore {
   images: any[];
+  /** Products whose picture the user deleted. "Add Quotation Item" does not take it again. */
+  deletedPictures: string[];
   addImage: (imgPayload: any) => void;
   setImages: (images: any[]) => void;
   clearImages: () => void;
@@ -24,10 +28,17 @@ interface ImageStore {
   detachFileFromImage: (payload: { index: number; fileType: string }) => void;
   updateCaption: (payload: { index: number; caption: string }) => void;
   removeImage: (index: number) => void;
+  /** Removes the picture of a product, with its KML, HTML and image files. */
+  removeProductImage: (archiveKey: string) => void;
+  /** The user deleted the picture, and the product stays in the quotation. */
+  rememberDeletedPicture: (archiveKey: string) => void;
+  /** A product that is not in the quotation any more gets a new picture when it is added again. */
+  forgetDeletedPictures: (archiveKeysInQuotation: string[]) => void;
 }
 
 export const useImageStore = create<ImageStore>((set) => ({
   images: [],
+  deletedPictures: [],
 
   addImage: (imgPayload) =>
     set((state) => {
@@ -43,7 +54,7 @@ export const useImageStore = create<ImageStore>((set) => ({
 
   clearImages: () =>
     set(() => {
-      return { images: [] };
+      return { images: [], deletedPictures: [] };
     }),
 
   attachFileToImage: ({ index, file, fileType }) =>
@@ -90,6 +101,17 @@ export const useImageStore = create<ImageStore>((set) => ({
       };
       return { images: newImages };
     }),
+
+  removeProductImage: (archiveKey) =>
+    set((state) => ({ images: state.images.filter((img) => img.archiveKey !== archiveKey) })),
+
+  rememberDeletedPicture: (archiveKey) =>
+    set((state) => ({ deletedPictures: [...state.deletedPictures, archiveKey] })),
+
+  forgetDeletedPictures: (archiveKeysInQuotation) =>
+    set((state) => ({
+      deletedPictures: state.deletedPictures.filter((key) => archiveKeysInQuotation.includes(key)),
+    })),
 
   removeImage: (index) =>
     set((state) => {

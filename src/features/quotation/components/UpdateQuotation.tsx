@@ -20,7 +20,7 @@
 // ──────────────────────────────────────────────────────────────────────────────
 
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useMutation, useIsMutating, useQueryClient } from "@tanstack/react-query";
 import { GetQuotation, UpdateQuotation as UpdateQuotationAPI } from "../api/Quotation";
 import { useState, useEffect, useRef } from "react";
 import { toast } from "react-toastify";
@@ -63,7 +63,12 @@ import { useTechspecImages } from "../hooks/useTechspecImages";
 import { clearDraft, getDraft, saveDraft, useDraftKey } from "../hooks/useQuotationDraft";
 import { useLocations } from "../hooks/useLocations";
 import { SearchSelect } from "../assets/Microcomponent/SearchSelect";
-import { gstRatesFor, moveRowToGst } from "../utils/gst";
+import { gstRatesFor, hasGst, isVatCompany, moveRowToGst, withSavedVat } from "../utils/gst";
+import { syncDropdownSpecs } from "../utils/Buildtechnicalspecification";
+import { spectralId, spectralLabel } from "../Shared/Product";
+import { groupRows } from "../utils/productGroups";
+import { joinStreet, splitStreet } from "../utils/address";
+import { linkToFile } from "../../../utils/exportUtils";
 import { useQuotationPermissions } from "../hooks/useQuotationPermissions";
 import { DiscountInput } from "../reusablecomponents/inputBox/DiscountInput";
 import ImageCard from "../assets/Microcomponent/ImageCard";
@@ -113,11 +118,13 @@ const normalizeDescItem = (item) => ({
   cgst_pct: item.cgst_pct ?? 9,
   sgst_pct: item.sgst_pct ?? 9,
   igst_pct: item.igst_pct ?? 0,
+  vat_pct: item.vat_pct ?? undefined,
   cgst_amt: item.cgst_amt ?? 0,
   sgst_amt: item.sgst_amt ?? 0,
   igst_amt: item.igst_amt ?? 0,
+  vat_amt: item.vat_amt ?? 0,
   geometricprocessing: item.geometricprocessing ?? "",
-  spectralbands: item.spectralbands ?? "",
+  spectralbands: spectralId(item.item, item.spectralbands ?? ""),
 
   // ✅ FIX: NEVER overwrite existing techSpecs from DB
   // Old code replaced valid DB techSpecs with [] whenever the array existed.
@@ -125,7 +132,7 @@ const normalizeDescItem = (item) => ({
   techSpecs: Array.isArray(item.techSpecs) ? item.techSpecs : [],
 });
 
-const cleanDesc = (d) => (Array.isArray(d) ? d.filter(isObj).map(normalizeDescItem) : []);
+const cleanDesc = (d) => (Array.isArray(d) ? d.filter(isObj).map(normalizeDescItem).map(syncDropdownSpecs) : []);
 
 // ─── Toggle ───────────────────────────────────────────────────────────────────
 function Toggle({ checked, onChange, label }: ToggleProps) {
@@ -163,6 +170,7 @@ function LoadingSkeleton() {
 /** The form fields of a quotation that comes from the API. */
 const fromQuotation = (data) => {
   const discount = parseFloat(data.discount || 0);
+  const [line1, line2] = splitStreet(data.street);
   return {
     from_company: data.from_company ?? "Micronet Spacetech",
     reference_no: data.reference_no ?? "",
@@ -174,8 +182,8 @@ const fromQuotation = (data) => {
     receiver_company_authorized_person_designation:
       data.receiver_company_authorized_person_designation ?? "",
     receiver_company_email: data.receiver_company_email ?? "",
-    address_line_1: data.street ?? "",
-    address_line_2: data.address_line_2 ?? "",
+    address_line_1: line1,
+    address_line_2: data.address_line_2 || line2,
     country: data.country ?? "India",
     stateVal: data.state ?? "",
     city: data.city ?? "",
@@ -183,7 +191,7 @@ const fromQuotation = (data) => {
     discountPct: discount,
     discountEnabled: discount > 0,
     enableborder: data.enableborder ?? false,
-    description: cleanDesc(data.description),
+    description: withSavedVat(cleanDesc(data.description), data),
     // Guards against null, undefined, empty string, or malformed data
     terms_and_specifications: Array.isArray(data.terms_and_specifications)
       ? data.terms_and_specifications.map((t) => ({
@@ -333,14 +341,18 @@ const UpdateQuotation = ({ onClear }: { onClear: () => void }) => {
   };
 
   // ── GST ──
-  // Outside India it is always IGST, also for countries without states
-  const gstRates = gstRatesFor(country, stateVal);
-  const { cgst_pct, sgst_pct, igst_pct } = gstRates;
+  // Outside India it is always IGST, also for countries without states. The Dubai company has VAT.
+  const gstRates = gstRatesFor(country, stateVal, from_company);
+  const { cgst_pct, sgst_pct, igst_pct, vat_pct } = gstRates;
   const isInterState = igst_pct > 0;
+  const isVat = isVatCompany(from_company);
+  // The rate that the products have: a quotation made with 0% still has 0%
+  const vatOfRows =
+    [...new Set(description.map((row) => Number(row.vat_pct ?? vat_pct)))].join("% / ") || vat_pct;
 
-  // The products keep their own GST rates, so they must follow the new country or state too
-  const applyGstOf = (newCountry: string, newState: string) => {
-    const newRates = gstRatesFor(newCountry, newState);
+  // The products keep their own tax rates, so they must follow the new company or place too
+  const applyGstOf = (newCountry: string, newState: string, newCompany = from_company) => {
+    const newRates = gstRatesFor(newCountry, newState, newCompany);
     setDescription((prev) =>
       prev.map((row) => moveRowToGst(row, gstRates, newRates, discountEnabled ? discountPct : 0)),
     );
@@ -470,6 +482,12 @@ const UpdateQuotation = ({ onClear }: { onClear: () => void }) => {
     set_from_company_address(data.from_company_address ?? "");
 
     const draft = getDraft(draftKey);
+    if (!draft && isVatCompany(data.from_company) && cleanDesc(data.description).some(hasGst)) {
+      toast.info("This quotation was saved with GST. It now has VAT. Save it to keep the change.", {
+        toastId: `vat-${data.quote_no}`,
+        autoClose: 8000,
+      });
+    }
     if (!draft) return fill(saved);
 
     setStep(draft.step ?? 0); // the section the user was in
@@ -516,25 +534,21 @@ const UpdateQuotation = ({ onClear }: { onClear: () => void }) => {
   };
 
   // ── Grand total ──
+  const productGroups = groupRows(description, buildGroupKeyUpdate, gstRates);
   const grandTotal = (() => {
-    const groups = {};
-    description.forEach((item, idx) => {
-      const key = buildGroupKeyUpdate(item);
-      if (!groups[key]) groups[key] = { indices: [], rep: item };
-      groups[key].indices.push(idx);
-    });
-    return Object.values(groups).reduce((sum, group) => {
-      const rep = group.rep;
+    return productGroups.reduce((sum, indices) => {
+      const rep = description[indices[0]];
       const c = parseFloat(rep.cgst_pct ?? cgst_pct) || 0;
       const s = parseFloat(rep.sgst_pct ?? sgst_pct) || 0;
       const ig = parseFloat(rep.igst_pct ?? igst_pct) || 0;
-      const baseTotal = group.indices.reduce(
+      const vat = parseFloat(rep.vat_pct ?? vat_pct) || 0;
+      const baseTotal = indices.reduce(
         (acc, idx) => acc + (parseFloat(description[idx]?.amount) || 0),
         0,
       );
-      // GST is on the amount after discount, the same as in the PDF
+      // Tax is on the amount after discount, the same as in the PDF
       const afterDisc = baseTotal - (discountEnabled ? (baseTotal * discountPct) / 100 : 0);
-      return sum + afterDisc + (afterDisc * (c + s + ig)) / 100;
+      return sum + afterDisc + (afterDisc * (c + s + ig + vat)) / 100;
     }, 0);
   })();
 
@@ -562,6 +576,7 @@ const UpdateQuotation = ({ onClear }: { onClear: () => void }) => {
       cgst_pct: item.cgst_pct ?? cgst_pct,
       sgst_pct: item.sgst_pct ?? sgst_pct,
       igst_pct: item.igst_pct ?? igst_pct,
+      vat_pct: item.vat_pct ?? vat_pct,
       geometricprocessing: item.geometricprocessing ?? "",
       spectralbands: item.spectralbands ?? "",
       techSpecs: item.techSpecs || [],
@@ -630,9 +645,11 @@ const UpdateQuotation = ({ onClear }: { onClear: () => void }) => {
         cgst_pct,
         sgst_pct,
         igst_pct,
+        vat_pct,
         cgst_amt: 0,
         sgst_amt: 0,
         igst_amt: 0,
+        vat_amt: 0,
         total: 0,
         task_type: "Archival",
         geometricprocessing: "",
@@ -676,7 +693,7 @@ const UpdateQuotation = ({ onClear }: { onClear: () => void }) => {
   const removeNewImage = (i) => setNewImages((p) => p.filter((_, idx) => idx !== i));
 
   const attachFileToNew = (i, file, type) => {
-    const fileUrl = URL.createObjectURL(file);
+    const fileUrl = linkToFile(file);
     setNewImages((prev) =>
       prev.map((img, idx) => {
         if (idx !== i) return img;
@@ -721,8 +738,12 @@ const UpdateQuotation = ({ onClear }: { onClear: () => void }) => {
   };
 
   // ─── Submit ────────────────────────────────────────────────────────────────
+  const mutationKey = ["update-quotation", id];
+  // Also true when the user left the page while it was saving, and came back
+  const isSaving = useIsMutating({ mutationKey }) > 0;
   const mutation = useMutation({
-    mutationFn: (fd: FormData) => UpdateQuotationAPI(id!, fd),
+    mutationKey,
+    mutationFn: async () => UpdateQuotationAPI(id!, await getFormData()),
     onSuccess: () => {
       toast.success("Quotation updated!");
       clearDraft(draftKey);
@@ -743,7 +764,9 @@ const UpdateQuotation = ({ onClear }: { onClear: () => void }) => {
     },
   });
 
-  const handleSubmit = async () => {
+  const handleSubmit = () => {
+    // The second click of a double click can come before the button is off
+    if (queryClient.isMutating({ mutationKey })) return;
     if (!to_company) {
       toast.error("To Company is required");
       return;
@@ -752,7 +775,10 @@ const UpdateQuotation = ({ onClear }: { onClear: () => void }) => {
       toast.error("From Company is required");
       return;
     }
+    mutation.mutate();
+  };
 
+  const getFormData = async () => {
     const fd = new FormData();
     [
       ["quote_no", quote_no],
@@ -770,7 +796,7 @@ const UpdateQuotation = ({ onClear }: { onClear: () => void }) => {
         receiver_company_authorized_person_designation,
       ],
       ["receiver_company_email", receiver_company_email],
-      ["street", address_line_1],
+      ["street", joinStreet(address_line_1, address_line_2)],
       ["city", city],
       ["state", stateVal],
       ["country", country],
@@ -783,6 +809,7 @@ const UpdateQuotation = ({ onClear }: { onClear: () => void }) => {
       ["cgst", cgst_pct],
       ["sgst", sgst_pct],
       ["igst", igst_pct],
+      ["vat", vat_pct],
       ["discount", discountEnabled ? Number(discountPct || 0) : 0],
       ["enableborder", enableborder],
       ["total_amount", grandTotal],
@@ -804,11 +831,12 @@ const UpdateQuotation = ({ onClear }: { onClear: () => void }) => {
           cgst_pct: item.cgst_pct ?? cgst_pct,
           sgst_pct: item.sgst_pct ?? sgst_pct,
           igst_pct: item.igst_pct ?? igst_pct,
+          vat_pct: item.vat_pct ?? vat_pct,
           total: item.total || 0,
           task_type: item.task_type,
           acquisition_mode: item.acquisition_mode ?? "",
           geometricprocessing: item.geometricprocessing ?? "",
-          spectralbands: item.spectralbands ?? "",
+          spectralbands: spectralLabel(item.item, item.spectralbands),
           techSpecs: item.techSpecs || [],
         })),
       ),
@@ -868,8 +896,7 @@ const UpdateQuotation = ({ onClear }: { onClear: () => void }) => {
       });
     });
     fd.append("image_captions", JSON.stringify(resolvedNewImages.map((r) => r.caption)));
-
-    mutation.mutate(fd);
+    return fd;
   };
 
   // ─── Guard ────────────────────────────────────────────────────────────────
@@ -931,9 +958,10 @@ const UpdateQuotation = ({ onClear }: { onClear: () => void }) => {
                 <select
                   className="border-light-300 text-dark-700 focus:border-primary-400 focus:ring-primary-200 w-64 rounded border bg-white px-2 py-1 text-[13px] focus:ring-1 focus:outline-none"
                   value={from_company}
-                  onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                    set_from_company(e.target.value)
-                  }
+                  onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
+                    set_from_company(e.target.value);
+                    applyGstOf(country, stateVal, e.target.value);
+                  }}
                 >
                   <option value="">Select company</option>
                   {COMPANY_HEADERS.map((c) => (
@@ -1102,11 +1130,13 @@ const UpdateQuotation = ({ onClear }: { onClear: () => void }) => {
                 </Field>
               </div>
 
-              {stateVal && (
+              {(isVat || stateVal) && (
                 <div
                   className={`mt-2 flex items-center gap-1.5 rounded px-2 py-1 text-[11px] font-semibold ${gstBadge}`}
                 >
-                  {isInterState
+                  {isVat
+                    ? `✓ VAT ${vatOfRows}% applied`
+                    : isInterState
                     ? `⚡ Inter-state → IGST ${igst_pct}% applied`
                     : `✓ Intra-state → CGST ${cgst_pct}% + SGST ${sgst_pct}% applied`}
                 </div>
@@ -1265,21 +1295,16 @@ const UpdateQuotation = ({ onClear }: { onClear: () => void }) => {
               ) : (
                 <div className="space-y-3">
                   {(() => {
-                    const groupMap = new Map();
-                    description.forEach((item, idx) => {
-                      const key = buildGroupKeyUpdate(item);
-                      if (!groupMap.has(key)) groupMap.set(key, []);
-                      groupMap.get(key).push(idx);
-                    });
-                    return Array.from(groupMap.entries()).map(([key, indices], gNum) => (
+                    return productGroups.map((indices, gNum) => (
                       <GroupedProductEntryUpdate
-                        key={key}
+                        key={indices[0]}
                         description={description}
                         groupIndices={indices}
                         groupNumber={gNum + 1}
                         cgst_pct={cgst_pct}
                         sgst_pct={sgst_pct}
                         igst_pct={igst_pct}
+                        vat_pct={vat_pct}
                         discountEnabled={discountEnabled}
                         discountPct={discountPct}
                         minArchivalArea={25}
@@ -1393,6 +1418,7 @@ const UpdateQuotation = ({ onClear }: { onClear: () => void }) => {
                                 type={type}
                                 name={newFile?.name ?? savedName}
                                 url={newFile ? undefined : savedUrl}
+                                file={newFile}
                                 disabled={img._deleted}
                                 onPick={(file) => attachFileToExisting(img.id, file, type)}
                                 onRemove={
@@ -1583,10 +1609,10 @@ const UpdateQuotation = ({ onClear }: { onClear: () => void }) => {
                 <button
                   type="button"
                   onClick={handleSubmit}
-                  disabled={mutation.isLoading}
+                  disabled={isSaving}
                   className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#2c6671] px-4 py-1.5 text-[13px] font-bold text-white shadow-md transition-all hover:bg-[#204e57] disabled:opacity-50"
                 >
-                  {mutation.isLoading ? (
+                  {isSaving ? (
                     <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-t-transparent" />
                   ) : (
                     <FiSave className="h-3.5 w-3.5 stroke-[2.5]" />
@@ -1659,15 +1685,15 @@ const UpdateQuotation = ({ onClear }: { onClear: () => void }) => {
           <button
             type="button"
             onClick={handleSubmit}
-            disabled={mutation.isLoading}
+            disabled={isSaving}
             className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#2c6671] px-5 py-2 text-[13px] font-bold text-white shadow-md transition-all hover:bg-[#204e57] disabled:opacity-50"
           >
-            {mutation.isLoading ? (
+            {isSaving ? (
               <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-t-transparent" />
             ) : (
               <FiSave className="h-4 w-4" />
             )}
-            {mutation.isLoading ? "Updating..." : "Update Quotation"}
+            {isSaving ? "Updating..." : "Update Quotation"}
           </button>
         )}
       </div>

@@ -4,9 +4,14 @@ import { formatDateRange, formatRangeDisplay } from "../../assets/preview/Previe
 import { getSpectralProcessing } from "../../Shared/Product";
 import { UNITS } from "../../Shared/Quotation";
 import { GeometricProcessing } from "../../Shared/Product";
-import { renameSwath, rowsWithSameSpecs } from "../../utils/Buildtechnicalspecification";
+import { dropdownText, followTypedSpec, isDropdownField, renameProduct, rowsWithSameSpecs, setDropdownSpec } from "../../utils/Buildtechnicalspecification";
 import StandardSwathCheckbox from "./StandardSwathCheckbox";
+import { ProductNameInput } from "../inputBox/ProductNameInput";
+import { PriceInput } from "../inputBox/PriceInput";
+import { groupLimit } from "../../utils/productGroups";
 import { AreaInput } from "../inputBox/AreaInput";
+import { SpecInput } from "../inputBox/SpecInput";
+import { TaskingDateInput } from "../inputBox/TaskingDateInput";
 
 interface GroupedProductEntryUpdateProps {
   description: string;
@@ -16,6 +21,7 @@ interface GroupedProductEntryUpdateProps {
   cgst_pct: string;
   sgst_pct: string;
   igst_pct: string;
+  vat_pct: string;
   discountEnabled: number;
   discountPct: number;
   minArchivalArea: string;
@@ -47,17 +53,18 @@ export function buildGroupKeyUpdate(item) {
   ].join("|");
 }
 
-function recalcItem(item, cgst_pct, sgst_pct, igst_pct, discountPct = 0, discountEnabled = false) {
+function recalcItem(item: any, rates: Record<string, any>, discountPct = 0, discountEnabled = false) {
   const area = parseFloat(item.area ?? item.qty) || 0;
   const price = parseFloat(item.price) || 0;
   const amount = area * price;
   const discAmt = discountEnabled ? (amount * parseFloat(discountPct || 0)) / 100 : 0;
   const baseAfterDisc = amount - discAmt;
-  const cgst_amt = (baseAfterDisc * (parseFloat(cgst_pct) || 0)) / 100;
-  const sgst_amt = (baseAfterDisc * (parseFloat(sgst_pct) || 0)) / 100;
-  const igst_amt = (baseAfterDisc * (parseFloat(igst_pct) || 0)) / 100;
-  const total = baseAfterDisc + cgst_amt + sgst_amt + igst_amt;
-  return { amount, discAmt, cgst_amt, sgst_amt, igst_amt, total };
+  const cgst_amt = (baseAfterDisc * (parseFloat(rates.cgst_pct) || 0)) / 100;
+  const sgst_amt = (baseAfterDisc * (parseFloat(rates.sgst_pct) || 0)) / 100;
+  const igst_amt = (baseAfterDisc * (parseFloat(rates.igst_pct) || 0)) / 100;
+  const vat_amt = (baseAfterDisc * (parseFloat(rates.vat_pct) || 0)) / 100;
+  const total = baseAfterDisc + cgst_amt + sgst_amt + igst_amt + vat_amt;
+  return { amount, discAmt, cgst_amt, sgst_amt, igst_amt, vat_amt, total };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -69,6 +76,7 @@ const GroupedProductEntryUpdate = ({
   cgst_pct: propCgst = 9,
   sgst_pct: propSgst = 9,
   igst_pct: propIgst = 0,
+  vat_pct: propVat = 0,
   discountEnabled = false,
   discountPct = 0,
   minArchivalArea = MIN_ARCHIVAL_AREA,
@@ -92,27 +100,25 @@ const GroupedProductEntryUpdate = ({
   const cgst_pct = parseFloat(rep.cgst_pct ?? propCgst);
   const sgst_pct = parseFloat(rep.sgst_pct ?? propSgst);
   const igst_pct = parseFloat(rep.igst_pct ?? propIgst);
+  const vat_pct = parseFloat(rep.vat_pct ?? propVat ?? 0);
+  const isVat = Number(propVat) > 0;
 
   const isArchival = (rep.task_type || "archival").toLowerCase() === "archival";
+  const isTasking = rep.task_type?.toLowerCase() === "tasking";
 
-  const cloudVal = rep.cloud_cover;
-  const angleVal = rep.angle;
-
-  const cloudDisplay = (() => {
-    if (!cloudVal) return "—";
-    const parsed = Array.isArray(cloudVal) ? cloudVal : String(cloudVal).split("-").map(Number);
-    const max = parseFloat(parsed[parsed.length - 1]);
-    return isNaN(max) ? String(cloudVal) : `≤ ${max}%`;
-  })();
-
-  const angleDisplay = (() => {
-    if (!angleVal) return "—";
-    const parsed = Array.isArray(angleVal) ? angleVal : String(angleVal).split("-").map(Number);
-    const max = parseFloat(parsed[parsed.length - 1]);
-    return isNaN(max) ? String(angleVal) : `≤ ${Number(max.toFixed(2))}°`;
-  })();
-
-  const dateDisplay = formatDateRange(rep.date);
+  // The rows can be different images of the same product
+  const rows = groupIndices.map((idx: number) => description[idx]).filter(Boolean);
+  const cloudDisplay = groupLimit(rows, "cloud_cover");
+  const angleDisplay = groupLimit(rows, "angle");
+  // Two tasking rows can have two dates, so with more rows each one has its own box
+  const hasDatePerRow = isTasking && rows.length > 1;
+  const dateDisplay = [
+    ...new Set(
+      rows.map((row: any) =>
+        isTasking ? String(row.date || "—").slice(0, 10) : formatDateRange(row.date),
+      ),
+    ),
+  ].join(", ");
 
   // ── Totals ────────────────────────────────────────────────────────────────
   const baseTotal = groupIndices.reduce(
@@ -124,7 +130,15 @@ const GroupedProductEntryUpdate = ({
   const groupCgstAmt = (afterDisc * cgst_pct) / 100;
   const groupSgstAmt = (afterDisc * sgst_pct) / 100;
   const groupIgstAmt = (afterDisc * igst_pct) / 100;
-  const groupTotal = afterDisc + groupCgstAmt + groupSgstAmt + groupIgstAmt;
+  const groupVatAmt = (afterDisc * vat_pct) / 100;
+  const groupTotal = afterDisc + groupCgstAmt + groupSgstAmt + groupIgstAmt + groupVatAmt;
+
+  const ratesOf = (item: any) => ({
+    cgst_pct: item.cgst_pct ?? cgst_pct,
+    sgst_pct: item.sgst_pct ?? sgst_pct,
+    igst_pct: item.igst_pct ?? igst_pct,
+    vat_pct: item.vat_pct ?? vat_pct,
+  });
 
   // ── Handlers ──────────────────────────────────────────────────────────────
   const handleSharedField = (field, val) => {
@@ -138,9 +152,7 @@ const GroupedProductEntryUpdate = ({
       onUpdateRow(idx, field, val);
       const d = recalcItem(
         updated,
-        field === "cgst_pct" ? val : (item.cgst_pct ?? cgst_pct),
-        field === "sgst_pct" ? val : (item.sgst_pct ?? sgst_pct),
-        field === "igst_pct" ? val : (item.igst_pct ?? igst_pct),
+        ratesOf(updated),
         discountPct,
         discountEnabled,
       );
@@ -148,6 +160,7 @@ const GroupedProductEntryUpdate = ({
       onUpdateRow(idx, "cgst_amt", d.cgst_amt);
       onUpdateRow(idx, "sgst_amt", d.sgst_amt);
       onUpdateRow(idx, "igst_amt", d.igst_amt);
+      onUpdateRow(idx, "vat_amt", d.vat_amt);
       onUpdateRow(idx, "total", d.total);
     });
   };
@@ -176,15 +189,20 @@ const GroupedProductEntryUpdate = ({
     onUpdateRow(idx, field, finalVal);
 
     if (field === "item") {
-      onUpdateRow(idx, "techSpecs", renameSwath(item.techSpecs, item.item, val));
+      const renamed = renameProduct(item, val);
+      onUpdateRow(idx, "spectralbands", renamed.spectralbands);
+      onUpdateRow(idx, "techSpecs", renamed.techSpecs);
+    }
+
+    // The PDF shows the text of the specifications, so it must follow the dropdown
+    if (isDropdownField(field)) {
+      onUpdateRow(idx, "techSpecs", setDropdownSpec(item.techSpecs, field, dropdownText(item.item, field, val)));
     }
 
     if (["area", "qty", "price"].includes(field)) {
       const d = recalcItem(
         updated,
-        item.cgst_pct ?? cgst_pct,
-        item.sgst_pct ?? sgst_pct,
-        item.igst_pct ?? igst_pct,
+        ratesOf(item),
         discountPct,
         discountEnabled,
       );
@@ -207,6 +225,15 @@ const GroupedProductEntryUpdate = ({
       const current = [...(description[idx]?.techSpecs || [])];
       current[specIndex] = value;
       onUpdateRow(idx, "techSpecs", current);
+    });
+  };
+
+  const finishTechRow = (row: number, specIndex: number) => {
+    rowsWithSameSpecs(description, groupIndices, row).forEach((idx) => {
+      const followed = followTypedSpec(description[idx], specIndex);
+      (["geometricprocessing", "spectralbands", "techSpecs"] as const).forEach((field) =>
+        onUpdateRow(idx, field, followed[field]),
+      );
     });
   };
 
@@ -233,9 +260,11 @@ const GroupedProductEntryUpdate = ({
       cgst_pct,
       sgst_pct,
       igst_pct,
+      vat_pct,
       cgst_amt: 0,
       sgst_amt: 0,
       igst_amt: 0,
+      vat_amt: 0,
       total: 0,
       geometricprocessing: "",
       spectralbands: "",
@@ -254,12 +283,12 @@ const GroupedProductEntryUpdate = ({
               ({groupIndices.length} item{groupIndices.length !== 1 ? "s" : ""})
             </span>
           </span>
-          {cloudVal && (
+          {cloudDisplay && (
             <span className="inline-flex items-center gap-1 rounded-full border border-white/25 bg-white/15 px-2.5 py-0.5 text-[11px] font-semibold text-white">
               ☁ Cloud {cloudDisplay}
             </span>
           )}
-          {angleVal && (
+          {angleDisplay && (
             <span className="inline-flex items-center gap-1 rounded-full border border-white/25 bg-white/15 px-2.5 py-0.5 text-[11px] font-semibold text-white">
               ⊿ Angle {angleDisplay}
             </span>
@@ -306,7 +335,7 @@ const GroupedProductEntryUpdate = ({
             </label>
             <span className="flex items-center gap-1 py-0.5 text-[13px] font-semibold text-gray-800">
               <span className="text-blue-600">☁</span>
-              {cloudDisplay}
+              {cloudDisplay || "—"}
             </span>
           </div>
 
@@ -316,23 +345,19 @@ const GroupedProductEntryUpdate = ({
             </label>
             <span className="flex items-center gap-1 py-0.5 text-[13px] font-semibold text-gray-800">
               <span className="text-purple-600">⊿</span>
-              {angleDisplay}
+              {angleDisplay || "—"}
             </span>
           </div>
 
           <div className="flex flex-col gap-0.5">
             <label className="text-[11px] leading-none font-bold tracking-widest text-[#2c6671] uppercase">
-              {rep.task_type?.toLowerCase() === "tasking" ? "Tasking Date" : "Acq. Date"}
+              {isTasking ? "Tasking Date" : "Acq. Date"}
             </label>
-            {rep.task_type?.toLowerCase() === "tasking" ? (
-              <input
-                type="date"
+            {isTasking && !hasDatePerRow ? (
+              <TaskingDateInput
                 className={cls}
                 value={rep.date || ""}
-                min={new Date().toISOString().split("T")[0]}
-                onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                  handleSharedField("date", e.target.value)
-                }
+                onChange={(date) => handleItemField(groupIndices[0], "date", date)}
               />
             ) : (
               <span className="py-0.5 text-[13px] font-semibold text-gray-800">
@@ -393,13 +418,10 @@ const GroupedProductEntryUpdate = ({
                     <span className="bg-primary-600 flex h-4 w-4 flex-shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-white">
                       {rowNum + 1}
                     </span>
-                    <input
+                    <ProductNameInput
                       className={cls}
                       value={item.item || ""}
-                      placeholder="Product name / description"
-                      onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                        handleItemField(idx, "item", e.target.value)
-                      }
+                      onChange={(name) => handleItemField(idx, "item", name)}
                     />
                   </div>
 
@@ -429,15 +451,10 @@ const GroupedProductEntryUpdate = ({
                   </div>
 
                   <div className="col-span-1 sm:col-span-2">
-                    <input
-                      type="number"
-                      min="0"
+                    <PriceInput
                       className={cls}
-                      value={item.price || 0}
-                      placeholder="0.00"
-                      onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                        handleItemField(idx, "price", e.target.value)
-                      }
+                      value={item.price}
+                      onChange={(price) => handleItemField(idx, "price", price)}
                     />
                   </div>
 
@@ -468,6 +485,19 @@ const GroupedProductEntryUpdate = ({
                        Tech Spec button must always be accessible regardless of
                        whether this product has Geo/Spectral options.            */}
                 <div className="flex flex-wrap items-center gap-1.5 px-2.5 pb-2">
+                  {hasDatePerRow && (
+                    <div className="flex items-center gap-1.5 rounded border border-amber-200 bg-amber-50/80 px-2 py-1">
+                      <label className="text-[11px] font-bold tracking-widest whitespace-nowrap text-amber-700 uppercase">
+                        Date
+                      </label>
+                      <TaskingDateInput
+                        className="border-light-300 w-32 rounded border bg-white px-1.5 py-0.5 text-[13px] font-medium text-gray-800 focus:ring-1 focus:ring-amber-400 focus:outline-none"
+                        value={item.date || ""}
+                        onChange={(date) => handleItemField(idx, "date", date)}
+                      />
+                    </div>
+                  )}
+
                   {/* Geo — only shown when GeometricProcessing options exist */}
                   {hasGeo && (
                     <div className="flex items-center gap-1.5 rounded border border-blue-200 bg-blue-50/80 px-2 py-1">
@@ -484,6 +514,13 @@ const GroupedProductEntryUpdate = ({
                         <option value="" disabled>
                           Select
                         </option>
+                        {/* A saved value that is no longer offered, e.g. Pansharpened */}
+                        {item.geometricprocessing &&
+                          !GeometricProcessing.some((gp) => gp.Value === item.geometricprocessing) && (
+                            <option value={item.geometricprocessing}>
+                              {item.geometricprocessing}
+                            </option>
+                          )}
                         {GeometricProcessing.map((gp, i) => (
                           <option key={i} value={gp.Value}>
                             {gp.Label}
@@ -522,11 +559,14 @@ const GroupedProductEntryUpdate = ({
                   {(hasGeo || spectralOpts) && <div className="bg-light-200 mx-0.5 h-5 w-px" />}
 
                   {/* GST fields — always shown */}
-                  {[
-                    { key: "cgst_pct", label: "CGST", val: cgst_pct },
-                    { key: "sgst_pct", label: "SGST", val: sgst_pct },
-                    { key: "igst_pct", label: "IGST", val: igst_pct },
-                  ].map(({ key, label, val }) => (
+                  {(isVat
+                    ? [{ key: "vat_pct", label: "VAT", val: vat_pct }]
+                    : [
+                        { key: "cgst_pct", label: "CGST", val: cgst_pct },
+                        { key: "sgst_pct", label: "SGST", val: sgst_pct },
+                        { key: "igst_pct", label: "IGST", val: igst_pct },
+                      ]
+                  ).map(({ key, label, val }) => (
                     <div
                       key={key}
                       className="border-teal-200 bg-teal-50/70 flex items-center gap-1 rounded border px-2 py-1"
@@ -605,13 +645,11 @@ const GroupedProductEntryUpdate = ({
                         {techSpecs.map((row, i) => (
                           <div key={i} className="grid grid-cols-[1fr_24px] items-center gap-1.5">
                             <div className="flex items-center gap-2">
-                              <input
+                              <SpecInput
                                 className={cls}
                                 value={row}
-                                onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                                  updateTechRow(idx, i, e.target.value)
-                                }
-                                placeholder="e.g. Resolution: 0.5m"
+                                onChange={(value) => updateTechRow(idx, i, value)}
+                                onFinish={() => finishTechRow(idx, i)}
                               />
                               <StandardSwathCheckbox
                                 itemName={item.item}
@@ -665,6 +703,12 @@ const GroupedProductEntryUpdate = ({
               <span className="text-xs text-gray-600">
                 IGST ({igst_pct}%):{" "}
                 <strong className="font-bold text-gray-900 tabular-nums">₹ {fmtFn(groupIgstAmt)}</strong>
+              </span>
+            )}
+            {vat_pct > 0 && (
+              <span className="text-xs text-gray-600">
+                VAT ({vat_pct}%):{" "}
+                <strong className="font-bold text-gray-900 tabular-nums">₹ {fmtFn(groupVatAmt)}</strong>
               </span>
             )}
             <span className="ml-auto text-sm font-black text-[#2c6671] tabular-nums">

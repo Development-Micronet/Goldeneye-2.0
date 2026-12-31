@@ -405,10 +405,8 @@ const ProductSwitcher: React.FC = () => {
             className="fixed inset-0 z-[9998]"
           />
           <div
-            className={`ps-panel fixed top-16 z-[100] flex flex-col w-[calc(100vw-32px)] max-w-[540px] max-h-[calc(100vh-90px)] -translate-x-1/2 overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-2xl shadow-slate-900/25 transition-all duration-300 ${
-              isSidebarOpen
-                ? "left-1/2 lg:left-[calc((100%-615px)/2+32px)]"
-                : "left-1/2"
+            className={`ps-panel fixed top-16 left-1/2 z-[100] flex flex-col w-[calc(100vw-32px)] max-w-[540px] max-h-[calc(100vh-90px)] -translate-x-1/2 overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-2xl shadow-slate-900/25 transition-all duration-300 ${
+              isSidebarOpen ? "lg:max-w-[min(540px,calc(100vw-583px))]" : ""
             }`}
           >
             {/* Header gradient banner */}

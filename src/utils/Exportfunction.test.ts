@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SelectedArchiveProduct } from "../features/data/components/sidebar/store/useArchiveProductStore";
-import { buildExportPayload } from "./Exportfunction";
+import { buildExportPayload, createHTMLFile } from "./Exportfunction";
 
 describe("buildExportPayload", () => {
   it("maps selected products and AOI into the backend export payload", () => {
@@ -57,5 +57,58 @@ describe("buildExportPayload", () => {
         acquisitionDate: "2024-01-01",
       }),
     });
+  });
+});
+
+describe("createHTMLFile", () => {
+  const read = (file: File) =>
+    new Promise<string>((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.readAsText(file);
+    });
+  /** "Sun Azimuth" -> "123.46°" */
+  const valuesOf = async (product: object) => {
+    const text = await read(createHTMLFile({ items: [product as SelectedArchiveProduct] }));
+    const page = new DOMParser().parseFromString(text, "text/html");
+    expect(page.querySelector("meta")?.getAttribute("charset")).toBe("utf-8");
+    return Object.fromEntries(
+      [...page.querySelectorAll(".info p")].map((line) =>
+        line.textContent!.replace(/\s+/g, " ").trim().split(/: (.*)/),
+      ),
+    );
+  };
+
+  it("has the values of every provider", async () => {
+    const airbus = {
+      name: "Pléiades",
+      raw: { platform: "PHR1A", resolution: 0.5, cloudCover: 0, illuminationAzimuthAngle: 123.456 },
+    };
+    expect(await valuesOf(airbus)).toMatchObject({
+      Resolution: "0.5m (PHR1A)",
+      "Cloud Cover": "0%",
+      "Sun Azimuth": "123.46°",
+      "Sun Elevation": "-",
+    });
+
+    const planet = {
+      name: "SkySat",
+      acquisitionDate: "2026-01-02",
+      resolution: 0.5,
+      cloud_cover: 7,
+      incidenceAngle: 12.345,
+      raw: { sun_azimuth: 88.1, sun_elevation: 40 },
+    };
+    expect(await valuesOf(planet)).toMatchObject({
+      "Acquisition Date": "2026-01-02",
+      Resolution: "0.5m (SkySat)",
+      "Incidence Angle": "12.35°",
+      "Cloud Cover": "7%",
+      "Sun Azimuth": "88.10°",
+      "Sun Elevation": "40.00°",
+    });
+
+    const sentinel = { name: "Sentinel-2", raw: { "view:sun_azimuth": 150.2 } };
+    expect(await valuesOf(sentinel)).toMatchObject({ "Sun Azimuth": "150.20°", "Cloud Cover": "-" });
   });
 });

@@ -1,5 +1,6 @@
+import { spectralLabel } from "../Shared/Product";
 import { useEffect, useState, useRef, useCallback } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CreateQuotation as CreateQuotationAPI, Getnextquotations } from "../api/Quotation";
 import { toast } from "react-toastify";
 import {
@@ -36,11 +37,15 @@ import {
 import { useQuotationItemStore } from "../mystore/features/useQuotationItemStore";
 import { useQuotationInfoStore } from "../mystore/features/useQuotationInfoStore";
 import { useImageStore } from "../mystore/features/useImageStore";
+import { mergeImages } from "../utils/mergeImages";
 import { useTechspecImages } from "../hooks/useTechspecImages";
 import { clearDraft, useDraftKey, useDraftState } from "../hooks/useQuotationDraft";
 import { useLocations } from "../hooks/useLocations";
 import { SearchSelect } from "../assets/Microcomponent/SearchSelect";
-import { gstRatesFor, moveRowToGst } from "../utils/gst";
+import { gstRatesFor, isVatCompany, moveRowToGst } from "../utils/gst";
+import { groupRows } from "../utils/productGroups";
+import { joinStreet } from "../utils/address";
+import { linkToFile } from "../../../utils/exportUtils";
 import { useQuotationPermissions } from "../hooks/useQuotationPermissions";
 import { DiscountInput } from "../reusablecomponents/inputBox/DiscountInput";
 import { useAreaStore } from "../mystore/features/useAreaStore";
@@ -113,6 +118,7 @@ export default function CreateQuotation({ onClear }: { onClear: () => void }) {
   const images = useImageStore((state) => state.images);
   const setImagesZustand = useImageStore((state) => state.setImages);
   const clearImages = useImageStore((state) => state.clearImages);
+  const rememberDeletedPicture = useImageStore((state) => state.rememberDeletedPicture);
   const area = useAreaStore((s) => s.area);
 
   // ── Filter metadata from session ──
@@ -200,10 +206,11 @@ export default function CreateQuotation({ onClear }: { onClear: () => void }) {
   const [iframeKey, setIframeKey] = useState<number>(0);
 
   // ── GST regime: auto-switch based on state ──
-  // Outside India it is always IGST, also for countries without states
-  const gstRates = gstRatesFor(country, stateVal);
-  const { cgst_pct, sgst_pct, igst_pct } = gstRates;
+  // Outside India it is always IGST, also for countries without states. The Dubai company has VAT.
+  const gstRates = gstRatesFor(country, stateVal, from_company);
+  const { cgst_pct, sgst_pct, igst_pct, vat_pct } = gstRates;
   const isInterState = igst_pct > 0;
+  const isVat = isVatCompany(from_company);
   const Termsandconditions = [
     {
       label: "Payment",
@@ -301,12 +308,13 @@ export default function CreateQuotation({ onClear }: { onClear: () => void }) {
     set_from_company_email(header.email || "");
   }, [from_company]);
 
-  // The products keep their own GST rates, so they must follow the new country or state too
-  const applyGstOf = (newCountry: string, newState: string) => {
-    const newRates = gstRatesFor(newCountry, newState);
+  // The products keep their own tax rates, so they must follow the new company or place too
+  const applyGstOf = (newCountry: string, newState: string, newCompany = from_company) => {
+    const newRates = gstRatesFor(newCountry, newState, newCompany);
     updateField({ field: "cgst_pct", value: newRates.cgst_pct });
     updateField({ field: "sgst_pct", value: newRates.sgst_pct });
     updateField({ field: "igst_pct", value: newRates.igst_pct });
+    updateField({ field: "vat_pct", value: newRates.vat_pct });
     changeAllItems((item) =>
       moveRowToGst(item, gstRates, newRates, discountEnabled ? discountPct : 0),
     );
@@ -376,25 +384,7 @@ export default function CreateQuotation({ onClear }: { onClear: () => void }) {
   useEffect(() => {
     if (images === seenImages) return;
     setSeenImages(images);
-    if (!Array.isArray(images) || images.length === 0) return;
-
-    // A new map screenshot replaces the old one. Its attachments and the uploaded images stay.
-    setExtraImages((prev) => {
-      const old = prev.find((img) => !(img.file instanceof File));
-      return [
-        ...images.map((img, i) => ({
-          dataUrl: img?.dataUrl || null,
-          caption: (i === 0 && old?.caption) || img?.caption || "Map Screenshot",
-          supportingfiles:
-            i === 0 && old?.supportingfiles?.length
-              ? old.supportingfiles
-              : Array.isArray(img?.supportingfiles)
-                ? img.supportingfiles
-                : [],
-        })),
-        ...prev.filter((img) => img.file instanceof File),
-      ];
-    });
+    setExtraImages((prev) => mergeImages(prev, images));
   }, [images]);
   const {
     techspecimage,
@@ -412,25 +402,21 @@ export default function CreateQuotation({ onClear }: { onClear: () => void }) {
   };
 
   // ── Grand total with GST + discount ──
+  const productGroups = groupRows(quotationItem, buildGroupKey, gstRates);
   const grandTotal = (() => {
-    const groups = {};
-    quotationItem.forEach((item, idx) => {
-      const key = buildGroupKey(item);
-      if (!groups[key]) groups[key] = { indices: [], rep: item };
-      groups[key].indices.push(idx);
-    });
-    return Object.values(groups).reduce((sum, group) => {
-      const rep = group.rep;
+    return productGroups.reduce((sum, indices) => {
+      const rep = quotationItem[indices[0]];
       const c = parseFloat(rep.cgst_pct ?? cgst_pct) || 0;
       const s = parseFloat(rep.sgst_pct ?? sgst_pct) || 0;
       const ig = parseFloat(rep.igst_pct ?? igst_pct) || 0;
-      const baseTotal = group.indices.reduce(
+      const vat = parseFloat(rep.vat_pct ?? vat_pct) || 0;
+      const baseTotal = indices.reduce(
         (acc, idx) => acc + (parseFloat(quotationItem[idx]?.amount) || 0),
         0,
       );
-      // GST is on the amount after discount, the same as in the PDF
+      // Tax is on the amount after discount, the same as in the PDF
       const afterDisc = baseTotal - (discountEnabled ? (baseTotal * discountPct) / 100 : 0);
-      return sum + afterDisc + (afterDisc * (c + s + ig)) / 100;
+      return sum + afterDisc + (afterDisc * (c + s + ig + vat)) / 100;
     }, 0);
   })();
 
@@ -457,6 +443,7 @@ export default function CreateQuotation({ onClear }: { onClear: () => void }) {
       cgst_pct: item.cgst_pct ?? cgst_pct,
       sgst_pct: item.sgst_pct ?? sgst_pct,
       igst_pct: item.igst_pct ?? igst_pct,
+      vat_pct: item.vat_pct ?? vat_pct,
     })),
     extraImages,
     logoBase64: null,
@@ -494,9 +481,11 @@ export default function CreateQuotation({ onClear }: { onClear: () => void }) {
       cgst_pct,
       sgst_pct,
       igst_pct,
+      vat_pct,
       cgst_amt: 0,
       sgst_amt: 0,
       igst_amt: 0,
+      vat_amt: 0,
       total: 0,
       geometricprocessing: "",
       spectralbands: "",
@@ -534,10 +523,14 @@ export default function CreateQuotation({ onClear }: { onClear: () => void }) {
   const handleUpdateCaption = (i, v) =>
     saveImages(extraImages.map((img, idx) => (idx === i ? { ...img, caption: v } : img)));
 
-  const handleRemoveImage = (i) => saveImages(extraImages.filter((_, idx) => idx !== i));
+  const handleRemoveImage = (i) => {
+    const key = extraImages[i]?.archiveKey;
+    if (key) rememberDeletedPicture(key);
+    saveImages(extraImages.filter((_, idx) => idx !== i));
+  };
 
   const attachFile = (i, file, type) => {
-    const fileUrl = URL.createObjectURL(file);
+    const fileUrl = linkToFile(file);
     setExtraImages((prev) =>
       prev.map((img, idx) => {
         if (idx !== i) return img;
@@ -630,8 +623,10 @@ export default function CreateQuotation({ onClear }: { onClear: () => void }) {
   };
 
   // ── Submit ──
+  const mutationKey = ["create-quotation"];
   const mutation = useMutation({
-    mutationFn: (payload) => CreateQuotationAPI(payload),
+    mutationKey,
+    mutationFn: async () => CreateQuotationAPI(await getFormData()),
     onSuccess: (data) => {
       try {
         queryClient.invalidateQueries({ queryKey: ["quotations"] });
@@ -669,7 +664,12 @@ export default function CreateQuotation({ onClear }: { onClear: () => void }) {
     },
   });
 
-  const handleSubmit = async () => {
+  // Also true when the user left the page while it was saving, and came back
+  const isSaving = useIsMutating({ mutationKey }) > 0 || mutation.isSuccess;
+
+  const handleSubmit = () => {
+    // The second click of a double click can come before the button is off
+    if (queryClient.isMutating({ mutationKey })) return;
     const allErrors = {
       ...validateStep0({
         to_company,
@@ -682,6 +682,10 @@ export default function CreateQuotation({ onClear }: { onClear: () => void }) {
       Object.values(allErrors).forEach((m) => toast.error(m));
       return;
     }
+    mutation.mutate();
+  };
+
+  const getFormData = async () => {
     const fd = new FormData();
     [
       ["quote_no", quote_no],
@@ -700,7 +704,7 @@ export default function CreateQuotation({ onClear }: { onClear: () => void }) {
         receiver_company_authorized_person_designation,
       ],
       // address (FIXED NAMES)
-      ["street", address_line_1], // FIXED
+      ["street", joinStreet(address_line_1, address_line_2)],
       ["city", city],
       ["state", stateVal],
       ["country", country],
@@ -716,6 +720,7 @@ export default function CreateQuotation({ onClear }: { onClear: () => void }) {
       ["cgst", cgst_pct],
       ["sgst", sgst_pct],
       ["igst", igst_pct],
+      ["vat", vat_pct],
       ["discount", discountEnabled ? Number(discountPct || 0) : 0],
       ["date", date],
       ["receiver_company_email", receiver_company_email],
@@ -756,10 +761,11 @@ export default function CreateQuotation({ onClear }: { onClear: () => void }) {
           angle: item.angle,
           date: item.date,
           geometricprocessing: item.geometricprocessing,
-          spectralbands: item.spectralbands,
+          spectralbands: spectralLabel(item.item, item.spectralbands),
           cgst_pct: item.cgst_pct ?? cgst_pct,
           sgst_pct: item.sgst_pct ?? sgst_pct,
           igst_pct: item.igst_pct ?? igst_pct,
+          vat_pct: item.vat_pct ?? vat_pct,
           total: item.total || 0,
           task_type: item.task_type,
           acquisition_mode: item.acquisition_mode ?? "",
@@ -805,8 +811,7 @@ export default function CreateQuotation({ onClear }: { onClear: () => void }) {
       .filter(Boolean)
       .join(",");
     fd.append("attachment_type", attachmentType || "kml");
-
-    mutation.mutate(fd);
+    return fd;
   };
 
   const handleManualPDF = async () => {
@@ -897,6 +902,7 @@ export default function CreateQuotation({ onClear }: { onClear: () => void }) {
                     const val = e.target.value;
                     set_from_company(val);
                     handleinfo("from_company", val);
+                    applyGstOf(country, stateVal, val);
                     const header = COMPANY_HEADERS.find(
                       (c) => c.match.toLowerCase() === val.toLowerCase(),
                     );
@@ -1089,11 +1095,13 @@ export default function CreateQuotation({ onClear }: { onClear: () => void }) {
               </div>
 
               {/* GST badge */}
-              {stateVal && (
+              {(isVat || stateVal) && (
                 <div
                   className={`mt-2 flex items-center gap-1.5 rounded px-2 py-1 text-[11px] font-semibold ${gstBadge}`}
                 >
-                  {isInterState
+                  {isVat
+                    ? `✓ VAT ${vat_pct}% applied`
+                    : isInterState
                     ? `⚡ Inter-state → IGST ${igst_pct}% applied`
                     : `✓ Intra-state → CGST ${cgst_pct}% + SGST ${sgst_pct}% applied`}
                 </div>
@@ -1311,13 +1319,7 @@ export default function CreateQuotation({ onClear }: { onClear: () => void }) {
                 /* ── Product groups ── */
                 <div className="space-y-3">
                   {(() => {
-                    const groupMap = new Map();
-                    quotationItem.forEach((item, idx) => {
-                      const key = buildGroupKey(item);
-                      if (!groupMap.has(key)) groupMap.set(key, []);
-                      groupMap.get(key).push(idx);
-                    });
-                    return Array.from(groupMap.entries()).map(([key, indices], gNum) => {
+                    return productGroups.map((indices, gNum) => {
                       const rep = quotationItem[indices[0]];
                       // Archival minimum area check
                       const isArchival = rep?.task_type === "Archival";
@@ -1326,7 +1328,7 @@ export default function CreateQuotation({ onClear }: { onClear: () => void }) {
                       const showMinWarn = isArchival && rawArea > 0 && rawArea < 25;
 
                       return (
-                        <div key={key} className="relative">
+                        <div key={indices[0]} className="relative">
                           {showMinWarn && (
                             <div className="absolute -top-0.5 right-0 z-10">
                               <span className="rounded border border-amber-300 bg-amber-100 px-1.5 py-0.5 text-[11px] font-bold text-amber-700">
@@ -1354,13 +1356,13 @@ export default function CreateQuotation({ onClear }: { onClear: () => void }) {
                               </div>
                             )} */}
                           <GroupedProductEntry
-                            key={key}
                             groupIndices={indices}
                             groupNumber={gNum + 1}
                             fmt={fmtINR}
                             cgst_pct={cgst_pct}
                             sgst_pct={sgst_pct}
                             igst_pct={igst_pct}
+                            vat_pct={vat_pct}
                             discountEnabled={discountEnabled}
                             discountPct={discountPct}
                             minArchivalArea={25}
@@ -1521,10 +1523,10 @@ export default function CreateQuotation({ onClear }: { onClear: () => void }) {
                 <button
                   type="button"
                   onClick={handleSubmit}
-                  disabled={mutation.isPending}
+                  disabled={isSaving}
                   className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#2c6671] px-4 py-1.5 text-[13px] font-bold text-white shadow-md transition-all hover:bg-[#204e57] disabled:opacity-50"
                 >
-                  {mutation.isPending ? (
+                  {isSaving ? (
                     <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-t-transparent" />
                   ) : (
                     <FiCheck className="h-3.5 w-3.5 stroke-[2.5]" />
@@ -1617,10 +1619,10 @@ export default function CreateQuotation({ onClear }: { onClear: () => void }) {
           <button
             type="button"
             onClick={handleSubmit}
-            disabled={mutation.isPending}
+            disabled={isSaving}
             className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#2c6671] px-5 py-2 text-[13px] font-bold text-white shadow-md transition-all hover:bg-[#204e57] disabled:opacity-50"
           >
-            {mutation.isPending ? "Submitting..." : "Submit Quotation"}
+            {isSaving ? "Submitting..." : "Submit Quotation"}
           </button>
         )}
       </div>

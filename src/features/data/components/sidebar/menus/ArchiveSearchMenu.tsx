@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState, useRef } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import React, { useCallback, useEffect, useMemo, useState, useRef } from "react";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import * as turf from "@turf/turf";
 import { Activity, AlertCircle, ChevronDown, Crosshair, ImageOff, Loader2, Pin, Plus, ShoppingCart, Upload } from "lucide-react";
 import { Tooltip } from "react-tooltip";
@@ -17,7 +17,7 @@ import { useCopernicusStore } from "../../../hooks/useCopernicusStore";
 import { useArchiveHoverStore } from "../../../hooks/useArchiveHoverStore";
 import { extractSceneCapabilities } from "../api/copernicus.service";
 import { useParameter } from "../../../hooks/useParameter";
-import { useProductStore } from "../../../hooks/useproductStore";
+import { isProviderSelected, useProductStore } from "../../../hooks/useproductStore";
 import type { ProductResponse } from "../Models/product.types";
 import {
   type ProductSearchPayload,
@@ -30,6 +30,7 @@ import {
   useArchiveProductStore,
 } from "../store/useArchiveProductStore";
 import { useMapStore } from "../../../store/useMapStore";
+import { aoiPolygonOf } from "../../../utils/aoiGeometry";
 import { usePinnedProductStore } from "../../../hooks/usePinnedProductStore";
 import { useSelectedAOIStore } from "../../../hooks/useSelectedAOIStore";
 import { useLayersStore } from "../../../../../store/useLayersStore";
@@ -67,6 +68,17 @@ const SORT_OPTIONS: Array<{ value: SortOption; label: string }> = [
 ];
 
 const PAGE_SIZE = 50;
+
+/** After this time the loaded pages are loaded again when the user comes back. */
+const RESULTS_FRESH_FOR = 60 * 60 * 1000;
+
+const ARCHIVE_PANEL_INDEX = 0;
+
+/** Where the user was in the list. Not in a store, so scrolling does not draw the list again. */
+const listPosition = { searchKey: "", top: 0 };
+
+const quotationKeys = () =>
+  useQuotationItemStore.getState().quotationItem.flatMap((row) => row.archiveKey ?? []);
 
 const EXPORTS = ["HTML", "CSV", "KML", "KMZ", "Shape"] as const;
 
@@ -176,9 +188,8 @@ export const ArchiveSearchMenu: React.FC = () => {
   const shouldAutoSelectRef = useRef(false);
   const shouldAutoRenderVisibleRef = useRef(false);
   const { pinnedProducts, clearPinnedProducts, selectAllPinned } = usePinnedProductStore();
-  const { cloudcover, dateMode, startDate, endDate, incidentAngle } = useParameter();
+  const { cloudcover, dateMode, startDate, endDate, incidentAngle, setTab } = useParameter();
   const selectedAOIId = useSelectedAOIStore((state) => state.selectedAOIId);
-  const queryClient = useQueryClient();
   const layers = useLayersStore((state) => state.layers);
   const { setFlyToProduct } = useMapStore();
   const { providers, selectedProvider, selectedSensors, selectedProductTypes } = useProductStore();
@@ -186,8 +197,14 @@ export const ArchiveSearchMenu: React.FC = () => {
   const isArchiveAndGeo3dOnly = isArchiveAndGeo3dOnlyUser(user);
   const { hasService } = useAllowedServices();
   const openCopernicus = useMapSidebarStore((state) => state.openCopernicus);
+  const closeSidebar = useMapSidebarStore((state) => state.closeSidebar);
   const openSceneVisualize = useCopernicusStore((state) => state.openSceneVisualize);
   const effectiveProvider = isArchiveAndGeo3dOnly ? "airbus" : selectedProvider;
+  const hasProvider = isProviderSelected({
+    providers,
+    selectedProvider: effectiveProvider,
+    selectedSensors,
+  });
   const showCopernicusShortcut =
     !isArchiveAndGeo3dOnly &&
     effectiveProvider?.toLowerCase() === "sentinel" &&
@@ -197,7 +214,6 @@ export const ArchiveSearchMenu: React.FC = () => {
   const token = accessToken?.replace("Bearer ", "").trim() || "";
   const isAirbus = effectiveProvider === "airbus";
 
-  const [currentpage, setcurrentpage] = useState(1);
   const [open, setOpen] = useState(false);
 
   // The product whose order criteria are open. Set by the card's cart button.
@@ -213,6 +229,7 @@ export const ArchiveSearchMenu: React.FC = () => {
     selectAllProducts,
     unselectAllProducts,
     clearProducts,
+    startSearch,
     isSelected,
     toggleVisibility,
     showSelectedProducts,
@@ -254,23 +271,10 @@ export const ArchiveSearchMenu: React.FC = () => {
     return selectedSensors.filter((id) => providerSensorIds.includes(id));
   }, [providers, effectiveProvider, selectedSensors]);
 
-  const aoi = useMemo(() => {
-    const layer = layers.find((l) => l.id === selectedAOIId);
-    const geom = layer?.geojson.geometry ?? null;
-    if (!geom) return null;
-
-    // Normalize to Polygon — turf.buffer can occasionally return MultiPolygon
-    if (geom.type === "Polygon") {
-      return geom as { type: "Polygon"; coordinates: number[][][] };
-    }
-    if (geom.type === "MultiPolygon" && geom.coordinates?.length > 0) {
-      return {
-        type: "Polygon" as const,
-        coordinates: geom.coordinates[0] as number[][][],
-      };
-    }
-    return null;
-  }, [layers, selectedAOIId]);
+  const aoi = useMemo(
+    () => aoiPolygonOf(layers.find((l) => l.id === selectedAOIId)),
+    [layers, selectedAOIId]
+  );
 
   const aoiLabel = useMemo(
     () => layers.find((l) => l.id === selectedAOIId)?.label ?? "Area of interest",
@@ -316,11 +320,10 @@ export const ArchiveSearchMenu: React.FC = () => {
     };
   }, [dateMode, startDate, endDate]);
 
-  const [products, setproducts] = useState<ProductResponse | null>(null);
-
   const searchKey = useMemo(
     () =>
       JSON.stringify({
+        user: user?.user,
         provider,
         dateMode,
         effectiveStartDate,
@@ -333,6 +336,7 @@ export const ArchiveSearchMenu: React.FC = () => {
         ...(isAirbus && { productType }),
       }),
     [
+      user?.user,
       provider,
       dateMode,
       effectiveStartDate,
@@ -347,10 +351,22 @@ export const ArchiveSearchMenu: React.FC = () => {
     ]
   );
 
-  const { isLoading, isError, isPending, refetch } = useQuery({
-    queryKey: ["archive-products", searchKey, currentpage],
+  // Every page belongs to its search, so a slow answer of an old search cannot replace the
+  // new results, a page is never added twice, and a failed page is loaded again.
+  const {
+    data,
+    isLoading,
+    isError,
+    isPending,
+    isFetchingNextPage: isLoadingMore,
+    isFetchNextPageError,
+    hasNextPage,
+    fetchNextPage,
+    refetch,
+  } = useInfiniteQuery({
+    queryKey: ["archive-products", searchKey],
 
-    queryFn: async () => {
+    queryFn: async ({ pageParam }) => {
       const payload: ProductSearchPayload = {
         provider,
         ...(effectiveStartDate ? { start_date: effectiveStartDate } : {}),
@@ -360,7 +376,7 @@ export const ArchiveSearchMenu: React.FC = () => {
         sortBy,
         intersects: aoi!,
         sensors,
-        start_page: currentpage,
+        start_page: pageParam,
         items_per_page: PAGE_SIZE,
         limit: PAGE_SIZE,
         ...(provider === "airbus" && {
@@ -371,43 +387,64 @@ export const ArchiveSearchMenu: React.FC = () => {
       };
 
       const response = await searchProducts(payload);
-      const decrypted = (await decryptAESGCM(response.data, token)) as ProductResponse;
-
-      setproducts((prev) => {
-        if (currentpage === 1 || !prev) return decrypted;
-
-        const totalCount = prev.pagination?.total_count ?? decrypted.pagination.total_count;
-        const currentCount = prev.features.length;
-
-        if (currentCount >= totalCount) {
-          return prev;
-        }
-
-        const remainingNeeded = totalCount - currentCount;
-        const nextFeatures = decrypted.features.slice(0, remainingNeeded);
-
-        return {
-          ...prev,
-          pagination: {
-            ...decrypted.pagination,
-            total_count: totalCount,
-          },
-          features: [...prev.features, ...nextFeatures],
-        };
-      });
-
-      return decrypted;
+      return (await decryptAESGCM(response.data, token)) as ProductResponse;
     },
 
-    enabled: Boolean(aoi) && Boolean(token),
-    staleTime: 0,
-    refetchOnMount: true,
+    initialPageParam: 1,
+    getNextPageParam: (lastPage, pages) => {
+      const loaded = pages.reduce((sum, page) => sum + page.features.length, 0);
+      const hasMore = lastPage.features.length > 0 && loaded < pages[0].pagination.total_count;
+      return hasMore ? pages.length + 1 : undefined;
+    },
+
+    enabled: Boolean(aoi) && Boolean(token) && hasProvider,
+    // Kept while the user is on another page, such as the quotation. It is removed when the
+    // user starts another search.
+    staleTime: RESULTS_FRESH_FOR,
+    gcTime: Infinity,
+    // When "Load more" failed, the loaded pages stay and the user can press Retry
+    refetchOnMount: (query) => query.state.status !== "error",
   });
 
+  const products = useMemo(() => {
+    if (!data) return null;
+    // The server can move a product to the next page between two requests
+    const byId = new Map(data.pages.flatMap((page) => page.features).map((item) => [item.id, item]));
+    return { pagination: data.pages[0].pagination, features: [...byId.values()] };
+  }, [data]);
+
+  const queryClient = useQueryClient();
   useEffect(() => {
-    setcurrentpage(1);
-    clearProducts();
-  }, [searchKey, clearProducts]);
+    if (useArchiveProductStore.getState().searchKey !== searchKey) clearPinnedProducts();
+    startSearch(searchKey);
+    queryClient.removeQueries({
+      queryKey: ["archive-products"],
+      predicate: (query) => query.queryKey[1] !== searchKey,
+    });
+  }, [searchKey, startSearch, clearPinnedProducts, queryClient]);
+
+  useEffect(() => {
+    useArchiveProductStore.getState().returnToPage(quotationKeys());
+    return () => {
+      const isPageLeft = useMapSidebarStore.getState().activeIndex === ARCHIVE_PANEL_INDEX;
+      if (isPageLeft) {
+        useArchiveProductStore.getState().leavePage(quotationKeys());
+        return;
+      }
+      // Closing the list without "Add Quotation Item" leaves the quotation as it was
+      clearProducts();
+      clearPinnedProducts();
+      useArchiveProductStore.setState({ unselectedKeys: [] });
+    };
+  }, [clearProducts, clearPinnedProducts]);
+
+  // Runs when the list is shown again: after another page, another panel or the order form
+  const restorePosition = useCallback(
+    (list: HTMLDivElement | null) => {
+      if (list && listPosition.searchKey === searchKey) list.scrollTop = listPosition.top;
+    },
+    [searchKey],
+  );
 
   const mappedProducts: SelectedArchiveProduct[] =
     products?.features.map((item) => ({
@@ -424,6 +461,13 @@ export const ArchiveSearchMenu: React.FC = () => {
   const handleSelectAll = () => {
     if (allSelected) unselectAllProducts();
     else selectAllProducts(mappedProducts);
+  };
+
+  const loadMore = () => {
+    // The new products are also selected and shown when all products before them are
+    shouldAutoSelectRef.current = allSelected;
+    shouldAutoRenderVisibleRef.current = allSelectedVisible;
+    fetchNextPage();
   };
 
   const requireSelection = () => {
@@ -513,17 +557,7 @@ export const ArchiveSearchMenu: React.FC = () => {
   };
 
   useEffect(() => {
-    return () => {
-      queryClient.removeQueries({ queryKey: ["archive-products"] });
-      setproducts(null);
-      setcurrentpage(1);
-      clearProducts();
-      clearPinnedProducts();
-    };
-  }, [queryClient, searchKey]);
-
-  useEffect(() => {
-    if (!isPending && mappedProducts.length > 0) {
+    if (!isPending && !isLoadingMore && !isError && mappedProducts.length > 0) {
       if (shouldAutoSelectRef.current && shouldAutoRenderVisibleRef.current) {
         useArchiveProductStore.setState({
           selectedProducts: mappedProducts,
@@ -542,21 +576,49 @@ export const ArchiveSearchMenu: React.FC = () => {
         shouldAutoRenderVisibleRef.current = false;
       }
     }
-  }, [mappedProducts, isPending, selectAllProducts, showSelectedProducts]);
+  }, [
+    mappedProducts,
+    isPending,
+    isLoadingMore,
+    isError,
+    selectAllProducts,
+    showSelectedProducts,
+  ]);
 
   // Products that are in the quotation stay selected when the list is loaded again
   useEffect(() => {
     if (!products) return;
 
-    const { quotationItem } = useQuotationItemStore.getState();
-    const inQuotation = new Set(quotationItem.map((row) => row.archiveKey));
+    const inQuotation = new Set(quotationKeys());
     selectFromQuotation(mappedProducts.filter((product) => inQuotation.has(product.archiveKey)));
     // Only when the loaded results change
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [products]);
 
-  // Closing the list without "Add Quotation Item" leaves the quotation as it was
-  useEffect(() => () => useArchiveProductStore.setState({ unselectedKeys: [] }), []);
+  const selectProvider = () => {
+    // On small screens the filter bar with the provider box is only there without this panel
+    if (!window.matchMedia("(min-width: 64rem)").matches) closeSidebar();
+    setTab("products");
+  };
+
+  // Not while the order form is open: what the user typed there stays
+  if (!hasProvider && !orderProduct) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center px-5 text-center">
+        <p className="text-primary mb-5 max-w-65 text-sm font-semibold">
+          Provider is not selected.
+        </p>
+
+        <button
+          type="button"
+          onClick={selectProvider}
+          className="bg-primary/10 text-primary hover:bg-primary/20 cursor-pointer rounded-lg border px-4 py-2 text-xs font-semibold"
+        >
+          Select Provider
+        </button>
+      </div>
+    );
+  }
 
   if (!aoi) {
     return (
@@ -681,10 +743,7 @@ export const ArchiveSearchMenu: React.FC = () => {
             <select
               id="sort"
               value={sortBy}
-              onChange={(event) => {
-                setSortBy(event.target.value as SortOption);
-                setcurrentpage(1);
-              }}
+              onChange={(event) => setSortBy(event.target.value as SortOption)}
               className="text-primary focus:border-primary cursor-pointer appearance-none rounded border border-transparent bg-transparent py-0.5 pr-5 pl-1 text-xs outline-none hover:border-gray-200"
             >
               {SORT_OPTIONS.map((option) => (
@@ -830,23 +889,13 @@ export const ArchiveSearchMenu: React.FC = () => {
             <span className="text-xs text-gray-700">1–{loadedCount}</span>
             <button
               type="button"
-              onClick={() => {
-                if (allSelected) {
-                  shouldAutoSelectRef.current = true;
-                }
-                if (allSelectedVisible) {
-                  shouldAutoRenderVisibleRef.current = true;
-                } else {
-                  shouldAutoRenderVisibleRef.current = false;
-                }
-                setcurrentpage((page) => page + 1);
-              }}
-              disabled={isPending || loadedCount >= (products?.pagination.total_count ?? 0)}
+              onClick={loadMore}
+              disabled={isPending || isLoadingMore || !hasNextPage}
               data-tooltip-id="archive-tooltip"
               data-tooltip-content="Load more"
               className="bg-primary hover:bg-primary/90 flex h-6 w-6 items-center justify-center rounded-full text-white transition disabled:cursor-not-allowed disabled:bg-gray-300"
             >
-              {isPending ? (
+              {isPending || isLoadingMore ? (
                 <Loader2 size={13} className="animate-spin" />
               ) : (
                 <Plus size={14} />
@@ -857,29 +906,36 @@ export const ArchiveSearchMenu: React.FC = () => {
       </div>
 
       {/* Results */}
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        {isError && (
-          <div className="m-3 flex items-center justify-between gap-4 rounded-lg border border-red-200 bg-red-50 p-4 text-red-700">
-            <div className="flex items-center gap-3">
-              <span className="flex h-9 w-9 items-center justify-center rounded-full bg-red-100">
-                <AlertCircle className="h-5 w-5 text-red-600" />
-              </span>
-              <div>
-                <p className="text-sm font-semibold">Unable to load products</p>
-                <p className="text-xs text-red-600">Something went wrong. Please try again.</p>
-              </div>
+      {isError && !isLoadingMore && (
+        <div className="m-3 flex shrink-0 items-center justify-between gap-4 rounded-lg border border-red-200 bg-red-50 p-4 text-red-700">
+          <div className="flex items-center gap-3">
+            <span className="flex h-9 w-9 items-center justify-center rounded-full bg-red-100">
+              <AlertCircle className="h-5 w-5 text-red-600" />
+            </span>
+            <div>
+              <p className="text-sm font-semibold">Unable to load products</p>
+              <p className="text-xs text-red-600">Something went wrong. Please try again.</p>
             </div>
-
-            <button
-              type="button"
-              onClick={() => refetch?.()}
-              className="rounded-md bg-red-600 px-3 py-2 text-sm font-medium text-white transition hover:bg-red-700"
-            >
-              Retry
-            </button>
           </div>
-        )}
 
+          <button
+            type="button"
+            onClick={() => (isFetchNextPageError ? loadMore() : refetch())}
+            className="rounded-md bg-red-600 px-3 py-2 text-sm font-medium text-white transition hover:bg-red-700"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      <div
+        ref={restorePosition}
+        onScroll={(event) => {
+          listPosition.searchKey = searchKey;
+          listPosition.top = event.currentTarget.scrollTop;
+        }}
+        className="min-h-0 flex-1 overflow-y-auto"
+      >
         {mappedProducts.map((product) => (
           <ArchiveProductCard
             key={product.id}
@@ -914,7 +970,7 @@ export const ArchiveSearchMenu: React.FC = () => {
           </div>
         )}
 
-        {isPending && mappedProducts.length > 0 && (
+        {isLoadingMore && (
           <div className="flex items-center justify-center gap-2 py-4 text-sm text-gray-500">
             <img src={Spinners} alt="" className="h-5 w-5" />
             Loading more...

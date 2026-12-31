@@ -8,7 +8,11 @@ import footer2 from "../images/micronetsolutionllpfooter.png";
 
 import header3 from "../images/micronetspacetechdwcllcheader.png";
 import footer3 from "../images/micronetspacetechdwcllcfooter.png";
-import { buildTechSpecs } from "../../utils/Buildtechnicalspecification";
+import { buildTechSpecs, syncDropdownSpecs } from "../../utils/Buildtechnicalspecification";
+import { groupRows, productTypeLabel, splitBySpecs } from "../../utils/productGroups";
+import { isVatCompany } from "../../utils/gst";
+import { escapeHtml } from "../../utils/escapeHtml";
+import { linkToFile } from "../../../../utils/exportUtils";
 const BASE_URL = import.meta.env.VITE_REACT_APP_BASE_URL;
 export const COMPANY_HEADERS = [
   {
@@ -213,56 +217,29 @@ function parseJsonData(data) {
   return parsed;
 }
 
-export function groupItems(items) {
-  // console.log("Grouping items with tech specs:", items);
-  const groups = [];
-  const indexMap = {};
-
-  items.forEach((item) => {
-    // The item's own specs, so products with a different swath do not share one table
-    const techSpecs = item.techSpecs?.length
+export function groupItems(savedItems) {
+  const items = savedItems.map(syncDropdownSpecs);
+  // The item's own specs, so different products with another swath do not share one table
+  const specsOf = (item) =>
+    item.techSpecs?.length
       ? item.techSpecs
       : buildTechSpecs(item.item, item.geometricprocessing, item.spectralbands);
 
-    // Group key = original fields + every single techSpec value
-    const key = [
+  const settingsKey = (item) =>
+    [
       item.cloud_cover,
       item.angle,
       item.task_type,
       item.geometricprocessing,
       item.spectralbands,
-      ...techSpecs, // ✅ spread each techSpec as its own key segment
+      ...specsOf(item),
     ].join("|");
 
-    if (indexMap[key] === undefined) {
-      indexMap[key] = groups.length;
-      groups.push({
-        // original fields
-        cloud_cover: item.cloud_cover,
-        angle: item.angle,
-        geometricprocessing: item.geometricprocessing,
-        spectralbands: item.spectralbands,
-        task_type: item.task_type,
-        // ✅ techSpecs array ready to render directly in PDF
-        techSpecs,
-        items: [],
-      });
-    }
-
-    groups[indexMap[key]].items.push(item);
-  });
-
-  return groups;
+  return groupRows(items, settingsKey)
+    .flatMap((group) => splitBySpecs(group, (i) => specsOf(items[i])))
+    .map((indices) => ({ items: indices.map((i) => items[i]) }));
 }
-/** "ARCHIVAL · MONO". A mode in the name wins, because the user can type it there. */
-export function productTypeLabel(item) {
-  const task = /tasking/i.test(item.task_type ?? "") ? "TASKING" : "ARCHIVAL";
-  const mode = [item.item, item.acquisition_mode]
-    .map((text) => String(text ?? "").match(/tri[-_\s]?stereo|stereo|\bmono\b/i)?.[0])
-    .find(Boolean);
-  if (!mode) return task;
-  return `${task} · ${mode.toUpperCase().replace(/[^A-Z]/g, "")}`;
-}
+export { productTypeLabel };
 
 function partLabel(index) {
   const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -295,10 +272,10 @@ function renderProductRow({ item, fmt, rowIndex, minArchivalArea = 25, pal, isWh
 
   return `<tr>
     <td style="${cell}text-align:center;">${rowIndex + 1}</td>
-    <td style="${cell}">${item.item || "—"} <span style="font-size:7px;font-weight:600;letter-spacing:0.3px;white-space:nowrap;margin-left:4px;color:${pal.labelText};">${productTypeLabel(item)}</span></td>
-    <td style="${cell}text-align:center;">${item.unit || "—"}</td>
+    <td style="${cell}">${escapeHtml(item.item || "—")} <span style="font-size:7px;font-weight:600;letter-spacing:0.3px;white-space:nowrap;margin-left:4px;color:${pal.labelText};">${productTypeLabel(item)}</span></td>
+    <td style="${cell}text-align:center;">${escapeHtml(item.unit || "—")}</td>
     <td style="${cell}text-align:right;">₹ ${fmt(parseFloat(item.price) || 0)}</td>
-    <td style="${cell}text-align:center;">${item.area || "—"}</td>
+    <td style="${cell}text-align:center;">${escapeHtml(item.area || "—")}</td>
     <td style="${cell}text-align:right;font-weight:bold;color:${pal.primary};">₹ ${fmt(item.amount || 0)}</td>
   </tr>`;
 }
@@ -311,7 +288,9 @@ function renderGroupedProductTable({
   discountEnabled = false,
   discountPct = 0,
   pal,
+  isVat = false,
 }) {
+  const taxName = isVat ? "VAT" : "GST";
   const label = partLabel(groupIndex);
   const isWhitePage = groupIndex % 2 === 0;
 
@@ -337,6 +316,7 @@ function renderGroupedProductTable({
   const cgst_pct = parseFloat(firstItem.cgst_pct) || 0;
   const sgst_pct = parseFloat(firstItem.sgst_pct) || 0;
   const igst_pct = parseFloat(firstItem.igst_pct) || 0;
+  const vat_pct = parseFloat(firstItem.vat_pct) || 0;
 
   const groupBaseTotal = group.items.reduce((s, it) => s + (parseFloat(it.amount) || 0), 0);
   const discAmt = discountEnabled ? (groupBaseTotal * parseFloat(discountPct || 0)) / 100 : 0;
@@ -344,7 +324,8 @@ function renderGroupedProductTable({
   const cgst_amt = (afterDisc * cgst_pct) / 100;
   const sgst_amt = (afterDisc * sgst_pct) / 100;
   const igst_amt = (afterDisc * igst_pct) / 100;
-  const groupGstTotal = cgst_amt + sgst_amt + igst_amt;
+  const vat_amt = (afterDisc * vat_pct) / 100;
+  const groupGstTotal = cgst_amt + sgst_amt + igst_amt + vat_amt;
   const groupTotal = afterDisc + groupGstTotal;
 
   const fmtPct = (n) => {
@@ -352,13 +333,8 @@ function renderGroupedProductTable({
     return num % 1 === 0 ? num.toString() : parseFloat(num.toFixed(2)).toString();
   };
 
-  const specMap = new Map();
-  group.items.forEach((item) => {
-    const specs = (item.techSpecs || []).flat();
-    const key = JSON.stringify(specs);
-    if (!specMap.has(key)) specMap.set(key, specs);
-  });
-  const groupedSpecs = Array.from(specMap.values()).flat(2);
+  // Each specification once, also when the part has several images of the same product
+  const groupedSpecs = [...new Set(group.items.flatMap((item) => (item.techSpecs || []).flat()))];
 
   const specCellLeft = `background:${pal.primaryLight};padding:4px 6px;border:1px solid ${pal.borderColor};font-weight:600;font-size:9px;color:${pal.labelText};`;
   const specCellRight = `background:#f0f6fc;padding:4px 6px;border:1px solid ${pal.borderColor};font-size:9px;color:${pal.bodyText};`;
@@ -368,7 +344,7 @@ function renderGroupedProductTable({
       (s, i) => `
     <tr>
       <td style="${specCellLeft}">${i + 1}</td>
-      <td colspan="5" style="${specCellRight}">${s}</td>
+      <td colspan="5" style="${specCellRight}">${escapeHtml(s)}</td>
     </tr>`,
     )
     .join("");
@@ -396,6 +372,12 @@ function renderGroupedProductTable({
       <td style="border:1px solid ${pal.borderColor};padding:3px 6px;font-size:9px;text-align:right;font-weight:bold;color:#9a5000;">₹ ${fmt(igst_amt)}</td>
     </tr>`
       : "",
+    vat_pct > 0
+      ? `<tr style="background:${pal.gstBand};">
+      <td colspan="5" style="border:1px solid ${pal.borderColor};padding:3px 6px;font-size:9px;text-align:right;color:#7a6000;">VAT @ <strong style="color:#c47a00;">${fmtPct(vat_pct)}%</strong> on ₹${fmt(afterDisc)}</td>
+      <td style="border:1px solid ${pal.borderColor};padding:3px 6px;font-size:9px;text-align:right;font-weight:bold;color:#9a5000;">₹ ${fmt(vat_amt)}</td>
+    </tr>`
+      : "",
   ]
     .filter(Boolean)
     .join("");
@@ -414,7 +396,7 @@ function renderGroupedProductTable({
     ${discRow}
     ${gstRows}
     <tr style="background:${pal.totalRowBg};">
-      <td colspan="5" style="${totalCell}">Total (incl. GST${discountEnabled && discAmt > 0 ? " & Discount" : ""})</td>
+      <td colspan="5" style="${totalCell}">Total (incl. ${taxName}${discountEnabled && discAmt > 0 ? " & Discount" : ""})</td>
       <td style="${totalCell}">₹ ${fmt(groupTotal)}</td>
     </tr>`;
 
@@ -448,7 +430,7 @@ function renderGroupedProductTable({
     <table style="width:100%;border-collapse:collapse;border:1px solid ${pal.borderColor};border-top:none;table-layout:fixed;">
       <thead>
         <tr>
-          <td colspan="6" style="background:${pal.specHeaderBg};color:${pal.specHeaderTxt};font-weight:bold;font-size:9px;padding:4px 6px;border:1px solid ${pal.borderColor};">GST Calculation</td>
+          <td colspan="6" style="background:${pal.specHeaderBg};color:${pal.specHeaderTxt};font-weight:bold;font-size:9px;padding:4px 6px;border:1px solid ${pal.borderColor};">${taxName} Calculation</td>
         </tr>
       </thead>
       <tbody>${groupTotalRow}</tbody>
@@ -461,7 +443,7 @@ const renderSpecTable = (entry) => `
   <div class="ts-entry">
     ${
       entry.image_url
-        ? `<img class="ts-image" src="${entry.image_url}" alt="${entry.caption || "Technical Specification"}" />`
+        ? `<img class="ts-image" src="${escapeHtml(entry.image_url)}" alt="${escapeHtml(entry.caption || "Technical Specification")}" />`
         : `<div class="ts-text">No Image Available</div>`
     }
   </div>`;
@@ -521,9 +503,9 @@ export function buildPreviewHTML({
   const signSrc = companyDetails?.sign ?? sign1;
   const stampSrc = companyDetails?.stamp ?? stamp1;
 
-  const sharedHeaderHTML = `<img src="${headerSrc}" style="width:100%;max-width:100%;display:block;height:auto;" alt="${from_company || "Company"}" />`;
+  const sharedHeaderHTML = `<img src="${headerSrc}" style="width:100%;max-width:100%;display:block;height:auto;" alt="${escapeHtml(from_company || "Company")}" />`;
 
-  const quoteStrip = `<div style="background:${pal.stripBg};color:${pal.stripTxt};font-size:9px;padding:3px 10px;margin-bottom:6px;border:1px solid ${pal.primary};"><strong>Quote No:&nbsp;</strong>${quote_no || "—"}</div>`;
+  const quoteStrip = `<div style="background:${pal.stripBg};color:${pal.stripTxt};font-size:11px;font-weight:700;letter-spacing:1px;text-align:center;padding:3px 10px;margin-bottom:6px;border:1px solid ${pal.primary};">Quotation</div>`;
 
   const pageTop = sharedHeaderHTML + quoteStrip;
 
@@ -531,7 +513,7 @@ export function buildPreviewHTML({
   <img 
     src="${footerSrc}" 
     style="width:100%;max-width:600px;height:${FOOTER_IMG_H}px;object-fit:contain;display:block;margin:0 auto;" 
-    alt="${from_company || "Company"}" 
+    alt="${escapeHtml(from_company || "Company")}" 
   />
 `;
 
@@ -544,12 +526,12 @@ export function buildPreviewHTML({
   const addrParts = [address_line_1, address_line_2, city, state, postal_code, country].filter(
     Boolean,
   );
-  const addressLine = addrParts.join(", ");
+  const addressLine = escapeHtml(addrParts.join(", "));
 
   // ── Signature block ────────────────────────────────────────────────────────
   const getSignatureBlock = (from_company, authorized_name, signSrc, stampSrc, pal) => {
     const company = (from_company || "").toUpperCase();
-    const cleanName = (authorized_name || "").trim();
+    const cleanName = escapeHtml((authorized_name || "").trim());
 
     const signBlock = `
       <div style="position:relative;display:inline-block;width:150px;height:75px;margin:3px 0;">
@@ -576,7 +558,7 @@ export function buildPreviewHTML({
 
   const displaySign = verified
     ? `<td style="padding:8px 14px 10px;text-align:left;vertical-align:bottom;">
-        <div style="font-weight:bold;color:${pal.forNameColor};font-size:10px;margin-bottom:2px;">FOR ${from_company}</div>
+        <div style="font-weight:bold;color:${pal.forNameColor};font-size:10px;margin-bottom:2px;">FOR ${escapeHtml(from_company)}</div>
         ${getSignatureBlock(from_company, authorized_name, signSrc, stampSrc, pal)}
       </td>`
     : `<td style="padding:8px 14px 10px;color:#aaa;font-style:italic;font-size:9px;vertical-align:bottom;">
@@ -593,13 +575,17 @@ export function buildPreviewHTML({
       discountEnabled,
       discountPct,
       pal,
+      // A quotation saved with GST before VAT was added still shows GST
+      isVat:
+        isVatCompany(from_company) &&
+        !group.items.some((it) => [it.cgst_pct, it.sgst_pct, it.igst_pct].some((r) => parseFloat(r) > 0)),
     }),
   );
 
   // ── TO company block ───────────────────────────────────────────────────────
   const Tocompany = `
-    <div style="font-weight:600;font-size:9px;color:${pal.bodyText};">${to_company || "—"}</div>
-    ${receiver_company_authorized_person ? `<div style="font-size:8.5px;color:${pal.bodyText};margin-top:1px;">${receiver_company_authorized_person}${receiver_company_email ? `<br/><span style="color:${pal.primary};">${receiver_company_email}</span>` : ""}</div>` : ""}
+    <div style="font-weight:600;font-size:9px;color:${pal.bodyText};">${escapeHtml(to_company || "—")}</div>
+    ${receiver_company_authorized_person ? `<div style="font-size:8.5px;color:${pal.bodyText};margin-top:1px;">${escapeHtml(receiver_company_authorized_person)}${receiver_company_email ? `<br/><span style="color:${pal.primary};">${escapeHtml(receiver_company_email)}</span>` : ""}</div>` : ""}
     ${addressLine ? `<div style="font-size:8.5px;color:${pal.mutedText};margin-top:2px;line-height:1.4;">${addressLine}</div>` : ""}`;
 
   const tcRows = terms_and_specifications
@@ -607,27 +593,30 @@ export function buildPreviewHTML({
       (row, i) => `
     <tr>
       <td class="tc-no">${i + 1}</td>
-      <td class="tc-text">${row.label ? `<strong>${row.label}:</strong> ` : ""}${row.text}</td>
+      <td class="tc-text">${row.label ? `<strong>${escapeHtml(row.label)}:</strong> ` : ""}${escapeHtml(row.text)}</td>
     </tr>`,
     )
     .join("");
 
+  // The signature is after the last part
+  const isLastGroupOnPage1 = groupHTMLs.length === 1;
+  const signRow = `<table style="width:100%;border-collapse:collapse;border-top:1px solid ${pal.borderColor};margin-bottom:8px;"><tr>${displaySign}</tr></table>`;
+
   const page1GroupHTML = groupHTMLs.length > 0 ? groupHTMLs[0] : "";
   const extraGroupPages = groupHTMLs
     .slice(1)
-    .map((html, i) => {
-      const groupIdx = i + 1;
-      return `
-    <div class="page page-break" id="page-group-${groupIdx + 1}" style="position:relative;min-height:${A4_PX}px;padding-bottom:${FOOTER_H + 12}px;">
-      ${pageTop}
-      <div style="padding:0 0 4px 0;">${html}</div>
+    .map(
+      (html, i, pages) => `
+    <div class="page page-break group-page" id="page-group-${i + 2}">
+      <div class="page-1-body">
+        ${pageTop}
+        <div style="padding:0 0 4px 0;">${html}</div>
+      </div>
+      ${i === pages.length - 1 ? signRow : ""}
       <div class="page-footer">${footerImgHTML}</div>
-    </div>`;
-    })
+    </div>`,
+    )
     .join("");
-
-  const isLastGroupOnPage1 = groupHTMLs.length === 1;
-  const signRow = `<table style="width:100%;border-collapse:collapse;border-top:1px solid ${pal.borderColor};margin-bottom:8px;"><tr>${displaySign}</tr></table>`;
 
   // One image per page, so a spec table never runs under the footer.
   const tsPages = tsEntries
@@ -678,7 +667,7 @@ export function buildPreviewHTML({
           let url = getFileUrl(sf) || sf.url || sf.downloadUrl || sf.fileUrl || null;
           if (!url && sf.file instanceof File) {
             try {
-              url = URL.createObjectURL(sf.file);
+              url = linkToFile(sf.file);
             } catch {
               url = null;
             }
@@ -749,7 +738,7 @@ export function buildPreviewHTML({
       .map((f) => {
         const st = styleMap[f.fileType] || styleMap.kml;
         const action = f.url
-          ? `<a href="${f.url}" download="${f.name}" target="_blank" style="display:inline-block;color:${pal.primary};border:1px solid ${pal.primary};border-radius:4px;padding:3px 12px;font-size:9px;font-weight:700;text-decoration:none;">Download</a>`
+          ? `<a href="${escapeHtml(f.url)}" download="${escapeHtml(f.name)}" target="_blank" style="display:inline-block;color:${pal.primary};border:1px solid ${pal.primary};border-radius:4px;padding:3px 12px;font-size:9px;font-weight:700;text-decoration:none;">Download</a>`
           : `<span style="font-size:9px;color:#64748b;">Attached</span>`;
 
         return `
@@ -757,7 +746,7 @@ export function buildPreviewHTML({
           <td style="width:64px;padding:6px 0 6px 10px;border-top:${line};">
             <span style="display:inline-block;width:44px;text-align:center;background:${st.bg};color:${st.color};font-size:8.5px;font-weight:700;padding:3px 0;border-radius:3px;">${st.label}</span>
           </td>
-          <td style="padding:6px 8px;border-top:${line};font-size:10px;color:#1e293b;word-break:break-all;">${f.name}</td>
+          <td style="padding:6px 8px;border-top:${line};font-size:10px;color:#1e293b;word-break:break-all;">${escapeHtml(f.name)}</td>
           <td style="width:100px;padding:6px 10px 6px 0;border-top:${line};text-align:right;">${action}</td>
         </tr>`;
       })
@@ -781,9 +770,9 @@ export function buildPreviewHTML({
         <div class="page page-break" id="page-img-${idx + 1}" style="position:relative;min-height:${A4_PX}px;padding-bottom:${FOOTER_H + 12}px;">
           ${pageTop}
           <div style="padding:8px 0;display:flex;flex-direction:column;align-items:center;">
-            <img src="${imgSrc}" alt="${img.caption || `Image ${idx + 1}`}" style="width:100%;height:460px;object-fit:contain;display:block;border:1px solid ${pal.borderColor};border-radius:4px;" />
+            <img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(img.caption || `Image ${idx + 1}`)}" style="width:100%;height:460px;object-fit:contain;display:block;border:1px solid ${pal.borderColor};border-radius:4px;" />
           </div>
-          ${img.caption ? `<div style="font-size:11px;font-weight:600;color:${pal.labelText};text-align:center;padding:2px 8px;">${img.caption}</div>` : ""}
+          ${img.caption ? `<div style="font-size:11px;font-weight:600;color:${pal.labelText};text-align:center;padding:2px 8px;">${escapeHtml(img.caption)}</div>` : ""}
           ${supportingFilesBlock}
           <div class="page-footer">${footerImgHTML}</div>
         </div>`;
@@ -822,14 +811,21 @@ export function buildPreviewHTML({
 
     #page-1 {
       min-height:${A4_PX}px;
-      /* The full-width "signature pending" note must clear the whole footer image;
+      /* Products and the full-width "signature pending" note must clear the whole footer image;
          the real signature is narrow and sits to the left of it. */
-      padding-bottom:${verified ? FOOTER_H + 16 : FOOTER_IMG_H + 20}px;
+      padding-bottom:${verified && isLastGroupOnPage1 ? FOOTER_H + 16 : FOOTER_IMG_H + 20}px;
       display:flex;
       flex-direction:column;
     }
 
     .page-1-body { flex:1 1 auto; }
+
+    .group-page {
+      min-height:${A4_PX}px;
+      padding-bottom:${FOOTER_IMG_H + 10}px;
+      display:flex;
+      flex-direction:column;
+    }
 
     #page-2 {
       min-height:${A4_PX}px;
@@ -886,10 +882,10 @@ export function buildPreviewHTML({
             <!-- FROM block -->
             <div style="padding:5px 8px 4px 8px;">
               <div style="font-size:8.5px;font-weight:bold;color:${pal.fromLabelColor};margin-bottom:2px;">FROM:</div>
-              <div style="font-weight:600;font-size:8.5px;color:${pal.bodyText};margin-bottom:1px;">${from_company}</div>
-              ${CompanyAuthPerson ? `<div style="font-size:8px;color:${pal.mutedText};margin-bottom:1px;">Contact: ${CompanyAuthPerson}${CompanyAuthDesig ? ` (${CompanyAuthDesig})` : ""}</div>` : ""}
-              ${CompanyAddress ? `<div style="font-size:8px;color:${pal.mutedText};margin-bottom:1px;">${CompanyAddress}</div>` : ""}
-              ${Companymail ? `<div style="font-size:8px;color:${pal.primary};">${Companymail}</div>` : ""}
+              <div style="font-weight:600;font-size:8.5px;color:${pal.bodyText};margin-bottom:1px;">${escapeHtml(from_company)}</div>
+              ${CompanyAuthPerson ? `<div style="font-size:8px;color:${pal.mutedText};margin-bottom:1px;">Contact: ${escapeHtml(CompanyAuthPerson)}${CompanyAuthDesig ? ` (${escapeHtml(CompanyAuthDesig)})` : ""}</div>` : ""}
+              ${CompanyAddress ? `<div style="font-size:8px;color:${pal.mutedText};margin-bottom:1px;">${escapeHtml(CompanyAddress)}</div>` : ""}
+              ${Companymail ? `<div style="font-size:8px;color:${pal.primary};">${escapeHtml(Companymail)}</div>` : ""}
             </div>
 
             <!-- Divider — visually aligns with Incoterms row on the right -->
@@ -909,47 +905,47 @@ export function buildPreviewHTML({
 
     <tr>
       <td style="${labelTd}">Quote No</td>
-      <td style="${valueTd}">${quote_no}</td>
+      <td style="${valueTd}">${escapeHtml(quote_no)}</td>
     </tr>
 
     <tr>
       <td style="${labelTd}">Date</td>
-      <td style="${valueTd}">${date}</td>
+      <td style="${valueTd}">${escapeHtml(date)}</td>
     </tr>
 
     <tr>
       <td style="${labelTd}">Delivery</td>
-      <td style="${valueTd}">${delivery}</td>
+      <td style="${valueTd}">${escapeHtml(delivery)}</td>
     </tr>
 
     <tr>
       <td style="${labelTd}">Incoterms</td>
-      <td style="${valueTd}">${incoterms}</td>
+      <td style="${valueTd}">${escapeHtml(incoterms)}</td>
     </tr>
 
     <tr>
       <td style="${labelTd}">Payment</td>
-      <td style="${valueTd}">${payment}</td>
+      <td style="${valueTd}">${escapeHtml(payment)}</td>
     </tr>
 
     <tr>
       <td style="${labelTd}">Purchase Order</td>
-      <td style="${valueTd}">${purchase_order}</td>
+      <td style="${valueTd}">${escapeHtml(purchase_order)}</td>
     </tr>
 
     <tr>
       <td style="${labelTd}">Ref No</td>
-      <td style="${valueTd}">${reference_no}</td>
+      <td style="${valueTd}">${escapeHtml(reference_no)}</td>
     </tr>
 
     <tr>
       <td style="${labelTd}">Reference Date</td>
-      <td style="${valueTd}">${reference_date}</td>
+      <td style="${valueTd}">${escapeHtml(reference_date)}</td>
     </tr>
 
     <tr>
       <td style="${labelTd}">Validity</td>
-      <td style="${valueTd}">${validity}</td>
+      <td style="${valueTd}">${escapeHtml(validity)}</td>
     </tr>
 
   </table>
@@ -969,24 +965,6 @@ export function buildPreviewHTML({
 
   <!-- ═══ Extra group pages ═══ -->
   ${extraGroupPages}
-
-  ${
-    groupHTMLs.length > 1
-      ? `
-  <script>
-    (function() {
-      var pages = document.querySelectorAll('[id^="page-group-"]');
-      if (!pages.length) return;
-      var last = pages[pages.length - 1];
-      var footer = last.querySelector('.page-footer');
-      if (!footer) return;
-      var sign = document.createElement('div');
-      sign.innerHTML = \`${signRow.replace(/`/g, "\\`")}\`;
-      footer.insertBefore(sign.firstChild, footer.firstChild);
-    })();
-  </script>`
-      : ""
-  }
 
   <!-- ═══ PAGE 2: Terms & Conditions ═══ -->
   <div class="page page-break" id="page-2">

@@ -1,5 +1,6 @@
 import { apiClient } from "../../../../../api/apiClient";
 import { decryptAESGCM } from "../../../../../utils/dataDecrypt";
+import type { ProductionValues } from "./OrderOptions.service";
 
 /* ------------------------------------------------------------------ */
 /* Types                                                               */
@@ -215,7 +216,7 @@ export const apiErrorMessage = async (error: unknown, token?: string): Promise<s
 /* ------------------------------------------------------------------ */
 
 /** Responses come back as an AES-GCM envelope keyed on the access token. */
-const unwrap = async (body: any, token: string) => {
+export const unwrap = async (body: any, token: string) => {
   const envelope = typeof body === "string" ? body : body?.data;
   return typeof envelope === "string" ? await decryptAESGCM(envelope, token) : body;
 };
@@ -252,75 +253,6 @@ export interface Option {
   label: string;
 }
 
-export type OrderFieldKey =
-  | "processing_level"
-  | "projection_1"
-  | "spectral_processing"
-  | "dem"
-  | "image_format"
-  | "pixel_coding"
-  | "radiometric_processing"
-  | "licence";
-
-export const ORDER_OPTIONS: Record<OrderFieldKey, Option[]> = {
-  processing_level: [
-    { value: "ortho", label: "Ortho" },
-    { value: "projected", label: "Projected" },
-    { value: "primary", label: "Primary" },
-  ],
-  projection_1: [
-    { value: "4326", label: "4326 WGS 1984 - Geographic" },
-    { value: "3857", label: "3857 WGS 84 - Web Mercator" },
-    { value: "32643", label: "32643 WGS 84 / UTM 43N" },
-    { value: "32644", label: "32644 WGS 84 / UTM 44N" },
-    { value: "32645", label: "32645 WGS 84 / UTM 45N" },
-  ],
-  spectral_processing: [
-    { value: "pansharpened_natural_color", label: "Pansharpened, Natural Colour" },
-    { value: "pansharpened_false_color", label: "Pansharpened, False Colour" },
-    { value: "panchromatic", label: "Panchromatic" },
-    { value: "multispectral", label: "Multispectral" },
-    { value: "bundle", label: "Bundle" },
-  ],
-  dem: [
-    { value: "best_available", label: "Best Available" },
-    { value: "srtm", label: "SRTM" },
-    { value: "globe", label: "Globe" },
-  ],
-  image_format: [
-    { value: "dimap_jpeg2000_regular", label: "DIMAP - Regular JPEG 2000" },
-    { value: "dimap_jpeg2000_optimized", label: "DIMAP - Optimised JPEG 2000" },
-    { value: "dimap_geotiff", label: "DIMAP - GeoTIFF" },
-    { value: "nitf_jpeg2000_regular", label: "NITF - Regular JPEG 2000" },
-    { value: "nitf_geotiff", label: "NITF - GeoTIFF" },
-  ],
-  pixel_coding: [
-    { value: "8bits", label: "8 bits" },
-    { value: "12bits", label: "12 bits / 16 bits" },
-  ],
-  radiometric_processing: [
-    { value: "basic", label: "Basic" },
-    { value: "reflectance", label: "Reflectance" },
-    { value: "display", label: "Display" },
-  ],
-  licence: [
-    { value: "standard", label: "Standard Licence" },
-    { value: "standard_background", label: "Standard + Background Layer" },
-    { value: "background", label: "Background Layer" },
-  ],
-};
-
-export const ORDER_LABELS: Record<OrderFieldKey, string> = {
-  processing_level: "Processing Level",
-  projection_1: "Projection",
-  spectral_processing: "Spectral Processing",
-  dem: "DEM",
-  image_format: "Image Format",
-  pixel_coding: "Pixel Coding",
-  radiometric_processing: "Radiometric Processing",
-  licence: "Licence",
-};
-
 /** Airbus market codes. Confirm against the contract before going live. */
 export const MARKETS: Option[] = [
   { value: "AGRI", label: "Agriculture" },
@@ -338,15 +270,6 @@ export const MARKETS: Option[] = [
   { value: "UNSPECIFIED", label: "Unspecified" },
 ];
 
-export const labelFor = (key: OrderFieldKey, value: string) =>
-  ORDER_OPTIONS[key].find((option) => option.value === value)?.label ?? value;
-
-/** Every production field, defaulted to its first option. */
-export const defaultProduction = (): Record<OrderFieldKey, string> =>
-  Object.fromEntries(
-    (Object.keys(ORDER_OPTIONS) as OrderFieldKey[]).map((key) => [key, ORDER_OPTIONS[key][0].value])
-  ) as Record<OrderFieldKey, string>;
-
 /* ------------------------------------------------------------------ */
 /* Roles                                                               */
 /* ------------------------------------------------------------------ */
@@ -363,7 +286,7 @@ export const orderEndpointFor = (mission: MissionKey, progType: ProgTypeKey) =>
 /* ------------------------------------------------------------------ */
 
 /** What the form collects, before it is shaped for either endpoint. */
-export interface TaskingOrderForm extends Record<OrderFieldKey, string> {
+export interface TaskingOrderForm {
   acquisitionStartDate: string;
   acquisitionEndDate: string;
   maxCloudCover: number;
@@ -384,7 +307,22 @@ export interface TaskingOrderContext {
   segment?: TaskingSegment;
   feasibility?: TaskingFeasibility;
   feasibilityProperties?: Array<{ key: string; value: string }>;
+  production: ProductionValues;
 }
+
+/** The order API has its own names for some production inputs. The indent API uses their keys. */
+const ORDER_NAMES: Record<string, string> = {
+  geometric_processing: "processing_level",
+  projection_code: "projection_1",
+  spectral_bands_combination: "spectral_processing",
+  orthorectification_dem_reference: "dem",
+  product_format: "image_format",
+};
+
+const withOrderNames = (production: ProductionValues): ProductionValues =>
+  Object.fromEntries(
+    Object.entries(production).map(([key, value]) => [ORDER_NAMES[key] ?? key, value])
+  );
 
 /**
  * A segmentKey carries its acquisition periods after the "::" marker. An
@@ -466,19 +404,12 @@ export const buildOrderPayload = (form: TaskingOrderForm, context: TaskingOrderC
     emailId: form.emailId.trim(),
     primaryMarket: form.primaryMarket,
     secondaryMarket: form.secondaryMarket,
-    spectral_processing: form.spectral_processing,
-    radiometric_processing: form.radiometric_processing,
-    image_format: form.image_format,
-    pixel_coding: form.pixel_coding,
-    processing_level: form.processing_level,
-    projection_1: form.projection_1,
-    licence: form.licence,
-    dem: form.dem,
+    ...withOrderNames(context.production),
     cost: form.cost,
   };
 };
 
-/** Indent payload — the same choices, spelled out for the approval queue. */
+/** Indent payload — the same choices, for the approval queue. */
 export const buildIndentPayload = (form: TaskingOrderForm, context: TaskingOrderContext) => {
   const startDate = form.acquisitionStartDate.includes("T")
     ? form.acquisitionStartDate
@@ -504,14 +435,7 @@ export const buildIndentPayload = (form: TaskingOrderForm, context: TaskingOrder
       feasibilityProperties,
       maxCloudCover: form.maxCloudCover,
       maxIncidenceAngle: form.maxIncidenceAngle,
-      geometric_processing: labelFor("processing_level", form.processing_level),
-      projection_code: labelFor("projection_1", form.projection_1),
-      spectral_bands_combination: labelFor("spectral_processing", form.spectral_processing),
-      orthorectification_dem_reference: labelFor("dem", form.dem),
-      product_format: labelFor("image_format", form.image_format),
-      pixel_coding: labelFor("pixel_coding", form.pixel_coding),
-      radiometric_processing: labelFor("radiometric_processing", form.radiometric_processing),
-      licence: labelFor("licence", form.licence),
+      ...context.production,
       primaryMarket: form.primaryMarket,
       secondaryMarket: form.secondaryMarket,
       customerReference: form.customerReference.trim(),
@@ -531,14 +455,7 @@ export const buildIndentPayload = (form: TaskingOrderForm, context: TaskingOrder
     segmentKey: context.segment?.segmentKey ?? "",
     maxCloudCover: form.maxCloudCover,
     maxIncidenceAngle: form.maxIncidenceAngle,
-    geometric_processing: labelFor("processing_level", form.processing_level),
-    projection_code: labelFor("projection_1", form.projection_1),
-    spectral_bands_combination: labelFor("spectral_processing", form.spectral_processing),
-    orthorectification_dem_reference: labelFor("dem", form.dem),
-    product_format: labelFor("image_format", form.image_format),
-    pixel_coding: labelFor("pixel_coding", form.pixel_coding),
-    radiometric_processing: labelFor("radiometric_processing", form.radiometric_processing),
-    licence: labelFor("licence", form.licence),
+    ...context.production,
     primaryMarket: form.primaryMarket,
     secondaryMarket: form.secondaryMarket,
     customerReference: form.customerReference.trim(),

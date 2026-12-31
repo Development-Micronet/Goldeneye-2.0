@@ -1,4 +1,6 @@
+import { downloadBlob, openHTMLFile } from "../../../../utils/exportUtils";
 import {
+  FiDownload,
   FiExternalLink,
   FiImage,
   FiMapPin,
@@ -25,18 +27,32 @@ interface AttachmentRowProps {
   type: AttachmentType;
   /** Name of the attached file. Empty: nothing attached yet. */
   name?: string;
-  /** Link to open a file that is already saved. */
+  /** Link to open the file. */
   url?: string;
+  /** The file itself, when it is not saved yet. */
+  file?: File | null;
   disabled?: boolean;
   onPick: (file: File) => void;
   onRemove?: () => void;
 }
+
+const download = async (url: string, name: string) => {
+  try {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`Status ${response.status}`);
+    downloadBlob(await response.blob(), name);
+  } catch {
+    // The server does not let the page read its file: the browser opens or saves it itself
+    window.open(url, "_blank", "noopener");
+  }
+};
 
 /** One line per file type: its icon, the file name, and the buttons to add, replace or remove it. */
 export default function AttachmentRow({
   type,
   name,
   url,
+  file,
   disabled = false,
   onPick,
   onRemove,
@@ -73,7 +89,29 @@ export default function AttachmentRow({
         {name || label}
       </span>
 
-      {url && (
+      {(file || url) && (
+        <button
+          type="button"
+          onClick={() => (file ? downloadBlob(file, file.name) : download(url!, name || label))}
+          title={`Download ${label}`}
+          className={`${iconButton} hover:bg-gray-100 hover:text-[#2c6671]`}
+        >
+          <FiDownload className="h-3.5 w-3.5" />
+        </button>
+      )}
+
+      {file && type === "html" && (
+        <button
+          type="button"
+          onClick={() => openHTMLFile(file)}
+          title={`Open ${label}`}
+          className={`${iconButton} hover:bg-gray-100 hover:text-[#2c6671]`}
+        >
+          <FiExternalLink className="h-3.5 w-3.5" />
+        </button>
+      )}
+      {/* A browser cannot show a KML */}
+      {url && type !== "kml" && !(file && type === "html") && (
         <a
           href={url}
           target="_blank"

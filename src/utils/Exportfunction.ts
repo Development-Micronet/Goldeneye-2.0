@@ -128,10 +128,11 @@ export function buildExportPayload({
   } satisfies ExportPayloadBase;
 }
 
+const requestExport = (payload: ExportPayloadBase, signal?: AbortSignal) =>
+  apiClient.post("products/export/", payload, { responseType: "blob", signal });
+
 async function postExport(payload: ExportPayloadBase) {
-  const response = await apiClient.post("products/export/", payload, {
-    responseType: "blob",
-  });
+  const response = await requestExport(payload);
 
   const contentDisposition =
     response.headers["content-disposition"] || response.headers["Content-Disposition"];
@@ -167,6 +168,16 @@ async function postExport(payload: ExportPayloadBase) {
   URL.revokeObjectURL(url);
 }
 
+/** The same KML as "Export KML", as a file and without a download. */
+export async function createKMLFile(
+  { items, aoi = null, filename = "Archive_Product.kml", lang = "en", extraInfos = {} }: ExportKMLPayload,
+  signal?: AbortSignal,
+) {
+  const payload = buildExportPayload({ format: "kml", items, aoi, filename, lang, extraInfos });
+  const response = await requestExport(payload, signal);
+  return new File([response.data], filename, { type: "application/vnd.google-earth.kml+xml" });
+}
+
 export async function exportKML({
   items,
   aoi = null,
@@ -191,12 +202,26 @@ export async function exportKML({
   }
 }
 
-export function exportHTML({ items, filename = "Archive_Product.html" }: ExportHTMLPayload) {
-  const html = `
+/** "7.5%", or "-" when the provider did not send the value. */
+const withUnit = (value: unknown, unit: string): string =>
+  value === undefined || value === null ? "-" : `${value}${unit}`;
+
+/** The first angle that was sent: "12.35°" */
+const angle = (...values: unknown[]): string =>
+  withUnit(
+    values
+      .map((value) => parseFloat(String(value)))
+      .find(Number.isFinite)
+      ?.toFixed(2),
+    "°",
+  );
+
+const buildHTML = (items: SelectedArchiveProduct[]) => `
 <!DOCTYPE html>
 <html>
 <head>
 
+<meta charset="utf-8">
 <title>HTML EXPORT</title>
 
 <style>
@@ -254,8 +279,12 @@ body {
 <body>
 
 ${items
-  .map(
-    (product) => `
+  .map((product) => {
+    // The names in "raw" are different: "illuminationAzimuthAngle" (Airbus), "view:sun_azimuth"
+    // (Sentinel), "sun_azimuth" (Planet)
+    const raw: Record<string, unknown> = product.raw ?? {};
+    const platform = raw.platform ?? product.name;
+    return `
 
 <div class="product">
 
@@ -274,50 +303,50 @@ ${product.id ?? product.name ?? "Unknown Product"}
 
 <p>
 <strong>Acquisition Date:</strong>
-${product.raw?.acquisitionDate ?? "-"}
+${raw.acquisitionDate ?? product.acquisitionDate ?? product.date ?? "-"}
 </p>
 
 
 <p>
 <strong>Resolution:</strong>
-${product.raw?.resolution ?? "-"}m
-(${product.raw?.platform ?? ""})
+${withUnit(raw.resolution ?? product.resolution, "m")}
+${platform ? `(${platform})` : ""}
 </p>
 
 
 <p>
 <strong>Incidence Angle:</strong>
-${product.raw?.incidenceAngle?.toFixed(2) ?? "-"}°
+${angle(raw.incidenceAngle, product.incidenceAngle)}
 </p>
 
 
 <p>
 <strong>Cloud Cover:</strong>
-${product.raw?.cloudCover ?? "-"}%
+${withUnit(raw.cloudCover ?? product.cloud_cover, "%")}
 </p>
 
 
 <p>
 <strong>Incidence Angle (Across Track):</strong>
-${product.raw?.incidenceAngleAcrossTrack?.toFixed(2) ?? "-"}°
+${angle(raw.incidenceAngleAcrossTrack)}
 </p>
 
 
 <p>
 <strong>Incidence Angle (Along Track):</strong>
-${product.raw?.incidenceAngleAlongTrack?.toFixed(2) ?? "-"}°
+${angle(raw.incidenceAngleAlongTrack)}
 </p>
 
 
 <p>
 <strong>Sun Azimuth:</strong>
-${product.raw?.illuminationAzimuthAngle?.toFixed(2) ?? "-"}°
+${angle(raw.illuminationAzimuthAngle, raw["view:sun_azimuth"], raw.sun_azimuth)}
 </p>
 
 
 <p>
 <strong>Sun Elevation:</strong>
-${product.raw?.illuminationElevationAngle?.toFixed(2) ?? "-"}°
+${angle(raw.illuminationElevationAngle, raw["view:sun_elevation"], raw.sun_elevation)}
 </p>
 
 
@@ -377,8 +406,8 @@ style="width:112px;height:111px"
 </div>
 
 
-`,
-  )
+`;
+  })
   .join("")}
 
 
@@ -387,7 +416,12 @@ style="width:112px;height:111px"
 </html>
 `;
 
-  const blob = new Blob([html], {
+/** The same page as "Export HTML", as a file and without a download. */
+export const createHTMLFile = ({ items, filename = "Archive_Product.html" }: ExportHTMLPayload) =>
+  new File([buildHTML(items)], filename, { type: "text/html" });
+
+export function exportHTML({ items, filename = "Archive_Product.html" }: ExportHTMLPayload) {
+  const blob = new Blob([buildHTML(items)], {
     type: "text/html;charset=utf-8",
   });
 

@@ -1,19 +1,19 @@
 import React, { useMemo, useState } from "react";
 import { AlertTriangle, CalendarDays, ChevronDown, Loader2 } from "lucide-react";
-import axios from "axios";
 import { toast } from "react-toastify";
 import { useQueryClient } from "@tanstack/react-query";
 
 import {
     APPLICATIONS,
-    ARCHIVE_LABELS,
-    ARCHIVE_OPTIONS,
     DELIVERY_TYPES,
-    OPTIONAL_PRODUCTION_FIELDS,
     canPlaceOrder,
     submitArchiveRequest,
 } from "../api/product.service";
 import type { ArchiveIndentPayload } from "../api/product.service";
+import { productionValues, selectedLabel } from "../api/OrderOptions.service";
+import { apiErrorMessage } from "../api/Tasking.service";
+import { useProduction } from "../../../hooks/useProduction";
+import { ProductionFields } from "./ProductionFields";
 import type { SelectedArchiveProduct } from "../store/useArchiveProductStore";
 import { useAuthStore } from "../../../../../store/useAuthStore";
 import Swal from "sweetalert2";
@@ -126,15 +126,8 @@ export const ArchiveOrderForm: React.FC<ArchiveOrderFormProps> = ({
     const [step, setStep] = useState(1);
 
     /* Step 1 — production */
-    const [fullStrip, setFullStrip] = useState(false);
-    const [production, setProduction] = useState<Record<string, string>>(() =>
-        Object.fromEntries(
-            Object.entries(ARCHIVE_OPTIONS).map(([key, options]) => [
-                key,
-                OPTIONAL_PRODUCTION_FIELDS.includes(key) ? "" : options[0].value,
-            ])
-        )
-    );
+    const production = useProduction(product.raw?.constellation, product.raw?.productType, aoi);
+    const licence = production.inputs.find((input) => input.key === "licence");
 
     /* Step 2 — delivery */
     const [customerReference, setCustomerReference] = useState(aoiLabel);
@@ -167,23 +160,15 @@ export const ArchiveOrderForm: React.FC<ArchiveOrderFormProps> = ({
         setError(null);
 
         const payload: ArchiveIndentPayload = {
+            full_strip: false,
+            ...productionValues(production.inputs),
             indentType: "Archival",
-            full_strip: fullStrip,
             aoi,
             properties: {
                 archive_image_id: product.id,
                 sensor: product.sensor ?? product.name,
                 acquisitionDate: product.acquisitionDate ?? product.date,
             },
-            geometric_processing: production.geometric_processing,
-            projection_code: production.projection_code,
-            spectral_bands_combination: production.spectral_bands_combination,
-            orthorectification_dem_reference: production.orthorectification_dem_reference,
-            product_format: production.product_format,
-            pixel_coding: production.pixel_coding,
-            radiometric_processing: production.radiometric_processing,
-            licence: production.licence,
-            priority: production.priority,
             deliveryType,
             emailId: [email.trim(), altEmail.trim()].filter(Boolean).join(","),
             comments: program.trim() || "Archive search imagery order",
@@ -205,7 +190,7 @@ export const ArchiveOrderForm: React.FC<ArchiveOrderFormProps> = ({
             onClose();
         } catch (caught) {
             setError(
-                (axios.isAxiosError(caught) && caught.response?.data?.detail) ||
+                (await apiErrorMessage(caught, accessToken ?? "")) ||
                 (isSuperadmin ? "Could not place the order." : "Could not raise the request.")
             );
         } finally {
@@ -232,46 +217,25 @@ export const ArchiveOrderForm: React.FC<ArchiveOrderFormProps> = ({
                     isOpen={step === 1}
                     onToggle={() => setStep(step === 1 ? 0 : 1)}
                 >
-                    <label className="flex items-center gap-2 text-sm text-gray-900">
-                        <input
-                            type="checkbox"
-                            checked={fullStrip}
-                            onChange={(event) => setFullStrip(event.target.checked)}
-                            className="accent-primary"
+                    <div className="space-y-3 text-sm">
+                        <ProductionFields
+                            production={production}
+                            idPrefix="archive"
+                            labelStyle={labelStyle}
+                            fieldStyle={field}
                         />
-                        Full strip
-                    </label>
-
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                        {Object.entries(ARCHIVE_OPTIONS).map(([key, options]) => (
-                            <div key={key}>
-                                <label className={labelStyle} htmlFor={`archive-${key}`}>
-                                    {ARCHIVE_LABELS[key]}
-                                </label>
-                                <select
-                                    id={`archive-${key}`}
-                                    value={production[key]}
-                                    onChange={(event) =>
-                                        setProduction((current) => ({ ...current, [key]: event.target.value }))
-                                    }
-                                    className={field}
-                                >
-                                    {OPTIONAL_PRODUCTION_FIELDS.includes(key) && <option value="" />}
-                                    {options.map((option) => (
-                                        <option key={option.value} value={option.value}>
-                                            {option.label}
-                                        </option>
-                                    ))}
-                                </select>
-                            </div>
-                        ))}
                     </div>
 
                     <div className="flex items-center gap-2 pt-1">
                         <button type="button" onClick={onClose} className={outlineButton}>
                             Cancel
                         </button>
-                        <button type="button" onClick={() => setStep(2)} className={solidButton}>
+                        <button
+                            type="button"
+                            onClick={() => setStep(2)}
+                            disabled={!production.isReady}
+                            className={solidButton}
+                        >
                             Proceed
                         </button>
                     </div>
@@ -420,16 +384,14 @@ export const ArchiveOrderForm: React.FC<ArchiveOrderFormProps> = ({
                                 value={product.incidenceAngle != null ? `${Number(Number(product.incidenceAngle).toFixed(2))}°` : undefined}
                             />
                             <Detail
-                                label="DEM Reference"
-                                value={production.orthorectification_dem_reference}
-                            />
-                            <Detail label="Geometric Processing" value={production.geometric_processing} />
-                            <Detail
                                 label="Cloud Coverage"
                                 value={product.cloud_cover != null ? `${product.cloud_cover}%` : undefined}
                             />
-                            <Detail label="Projection Code" value={production.projection_code} />
-                            <Detail label="Pixel Coding" value={production.pixel_coding} />
+                            {production.inputs
+                                .filter((input) => input !== licence)
+                                .map((input) => (
+                                    <Detail key={input.key} label={input.label} value={selectedLabel(input)} />
+                                ))}
                         </div>
                     </div>
 
@@ -454,8 +416,10 @@ export const ArchiveOrderForm: React.FC<ArchiveOrderFormProps> = ({
                                 className="accent-primary mt-0.5"
                             />
                             <span>
-                                I have read and accept the product license{" "}
-                                <span className="text-primary underline">({production.licence})</span>
+                                I have read and accept the product license
+                                {licence && (
+                                    <span className="text-primary underline"> ({selectedLabel(licence)})</span>
+                                )}
                             </span>
                         </label>
 
@@ -476,6 +440,10 @@ export const ArchiveOrderForm: React.FC<ArchiveOrderFormProps> = ({
                         </p>
                     )}
 
+                    {!deliveryReady && (
+                        <p className="text-xs text-red-600">Please complete the Delivery step first.</p>
+                    )}
+
                     {error && (
                         <p className="flex items-start gap-1.5 rounded-md bg-red-50 px-2.5 py-2 text-xs text-red-700">
                             <AlertTriangle size={13} className="mt-0.5 shrink-0" />
@@ -493,7 +461,13 @@ export const ArchiveOrderForm: React.FC<ArchiveOrderFormProps> = ({
                         <button
                             type="button"
                             onClick={submit}
-                            disabled={!acceptedLicence || !acceptedTerms || isSubmitting}
+                            disabled={
+                                !production.isReady ||
+                                !deliveryReady ||
+                                !acceptedLicence ||
+                                !acceptedTerms ||
+                                isSubmitting
+                            }
                             className={`${solidButton} flex items-center gap-1.5`}
                         >
                             {isSubmitting && <Loader2 size={14} className="animate-spin" />}

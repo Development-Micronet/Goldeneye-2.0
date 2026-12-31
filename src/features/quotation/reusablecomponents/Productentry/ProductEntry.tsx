@@ -7,7 +7,13 @@ import { UNITS } from "../../Shared/Quotation.ts";
 import { GeometricProcessing } from "../../Shared/Product.ts";
 import { rowsWithSameSpecs } from "../../utils/Buildtechnicalspecification";
 import StandardSwathCheckbox from "./StandardSwathCheckbox";
+import { ProductNameInput } from "../inputBox/ProductNameInput";
+import { PriceInput } from "../inputBox/PriceInput";
+import { groupLimit } from "../../utils/productGroups";
 import { AreaInput } from "../inputBox/AreaInput";
+import { SpecInput } from "../inputBox/SpecInput";
+import { TaskingDateInput } from "../inputBox/TaskingDateInput";
+import { useImageStore } from "../../mystore/features/useImageStore";
 
 interface FProps {
   label: string;
@@ -21,6 +27,7 @@ interface GroupedProductEntryProps {
   cgst_pct?: string | number;
   sgst_pct?: string | number;
   igst_pct?: string | number;
+  vat_pct?: string | number;
   discountEnabled?: boolean;
   discountPct?: string | number;
   minArchivalArea?: number;
@@ -49,9 +56,7 @@ export function buildGroupKey(item: any) {
 
 function recalcItem(
   item: any,
-  cgst_pct: any,
-  sgst_pct: any,
-  igst_pct: any,
+  rates: Record<string, any>,
   discountPct: any = 0,
   discountEnabled: boolean = false,
 ) {
@@ -60,11 +65,12 @@ function recalcItem(
   const amount = area * price;
   const discAmt = discountEnabled ? (amount * parseFloat(discountPct || 0)) / 100 : 0;
   const baseAfterDisc = amount - discAmt;
-  const cgst_amt = (baseAfterDisc * (parseFloat(cgst_pct) || 0)) / 100;
-  const sgst_amt = (baseAfterDisc * (parseFloat(sgst_pct) || 0)) / 100;
-  const igst_amt = (baseAfterDisc * (parseFloat(igst_pct) || 0)) / 100;
-  const total = baseAfterDisc + cgst_amt + sgst_amt + igst_amt;
-  return { amount, discAmt, cgst_amt, sgst_amt, igst_amt, total };
+  const cgst_amt = (baseAfterDisc * (parseFloat(rates.cgst_pct) || 0)) / 100;
+  const sgst_amt = (baseAfterDisc * (parseFloat(rates.sgst_pct) || 0)) / 100;
+  const igst_amt = (baseAfterDisc * (parseFloat(rates.igst_pct) || 0)) / 100;
+  const vat_amt = (baseAfterDisc * (parseFloat(rates.vat_pct) || 0)) / 100;
+  const total = baseAfterDisc + cgst_amt + sgst_amt + igst_amt + vat_amt;
+  return { amount, discAmt, cgst_amt, sgst_amt, igst_amt, vat_amt, total };
 }
 
 const GroupedProductEntry: React.FC<GroupedProductEntryProps> = ({
@@ -74,6 +80,7 @@ const GroupedProductEntry: React.FC<GroupedProductEntryProps> = ({
   cgst_pct: propCgst,
   sgst_pct: propSgst,
   igst_pct: propIgst,
+  vat_pct: propVat,
   discountEnabled = false,
   discountPct = 0,
   minArchivalArea = MIN_ARCHIVAL_AREA,
@@ -82,8 +89,19 @@ const GroupedProductEntry: React.FC<GroupedProductEntryProps> = ({
   const addQuotationItem = useQuotationItemStore((s) => s.addQuotationItem);
   const updateQuotationItem = useQuotationItemStore((s) => s.updateQuotationItem);
   const removeQuotationItem = useQuotationItemStore((s) => s.removeQuotationItem);
+  const removeProductImage = useImageStore((s) => s.removeProductImage);
+
+  const removeRow = (index: number) => {
+    const key = quotationItems[index]?.archiveKey;
+    removeQuotationItem(index);
+    // The picture and files of a deleted product must not go to the client
+    if (key && !quotationItems.some((row, i) => i !== index && row.archiveKey === key)) {
+      removeProductImage(key);
+    }
+  };
   const addTechSpec = useQuotationItemStore((s) => s.addTechSpec);
   const updateTechSpec = useQuotationItemStore((s) => s.updateTechSpec);
+  const finishTechSpec = useQuotationItemStore((s) => s.finishTechSpec);
   const removeTechSpec = useQuotationItemStore((s) => s.removeTechSpec);
 
   const [openSpecs, setOpenSpecs] = useState<Record<number, boolean>>({});
@@ -115,35 +133,39 @@ const GroupedProductEntry: React.FC<GroupedProductEntryProps> = ({
     });
   };
 
+  const finishtechRow = (row: number, specIndex: number) => {
+    rowsWithSameSpecs(quotationItems, groupIndices, row).forEach((idx) => {
+      finishTechSpec({ index: idx, specIndex });
+    });
+  };
+
   const rep = quotationItems[groupIndices[0]];
   if (!rep) return null;
 
   const cgst_pct = parseFloat(String(rep.cgst_pct ?? propCgst ?? 9));
   const sgst_pct = parseFloat(String(rep.sgst_pct ?? propSgst ?? 9));
   const igst_pct = parseFloat(String(rep.igst_pct ?? propIgst ?? 0));
+  const vat_pct = parseFloat(String(rep.vat_pct ?? propVat ?? 0));
+  const isVat = parseFloat(String(propVat ?? 0)) > 0;
 
-  const isArchival = (rep.task_type || "archival") === "archival";
+  const isArchival = (rep.task_type || "archival").toLowerCase() === "archival";
+  const isTasking = rep.task_type?.toLowerCase() === "tasking";
   const rawArea = parseFloat(rep.area || 0);
   const showMinWarn = isArchival && rawArea > 0 && rawArea < minArchivalArea;
 
-  const cloudVal = rep.cloud_cover;
-  const angleVal = rep.angle;
-
-  const cloudDisplay = (() => {
-    if (!cloudVal) return "—";
-    const parsed = Array.isArray(cloudVal) ? cloudVal : String(cloudVal).split("-").map(Number);
-    const max = parseFloat(String(parsed[parsed.length - 1]));
-    return isNaN(max) ? String(cloudVal) : `≤ ${max}%`;
-  })();
-
-  const angleDisplay = (() => {
-    if (!angleVal) return "—";
-    const parsed = Array.isArray(angleVal) ? angleVal : String(angleVal).split("-").map(Number);
-    const max = parseFloat(String(parsed[parsed.length - 1]));
-    return isNaN(max) ? String(angleVal) : `≤ ${Number(max.toFixed(2))}°`;
-  })();
-
-  const dateDisplay = formatDateRange(rep.date);
+  // The rows can be different images of the same product
+  const rows = groupIndices.map((idx) => quotationItems[idx]).filter(Boolean);
+  const cloudDisplay = groupLimit(rows, "cloud_cover");
+  const angleDisplay = groupLimit(rows, "angle");
+  // Two tasking rows can have two dates, so with more rows each one has its own box
+  const hasDatePerRow = isTasking && rows.length > 1;
+  const dateDisplay = [
+    ...new Set(
+      rows.map((row) =>
+        isTasking ? String(row.date || "—").slice(0, 10) : formatDateRange(row.date),
+      ),
+    ),
+  ].join(", ");
 
   const baseTotal = groupIndices.reduce(
     (sum, idx) => sum + (parseFloat(quotationItems[idx]?.amount) || 0),
@@ -154,7 +176,15 @@ const GroupedProductEntry: React.FC<GroupedProductEntryProps> = ({
   const groupCgstAmt = (afterDisc * cgst_pct) / 100;
   const groupSgstAmt = (afterDisc * sgst_pct) / 100;
   const groupIgstAmt = (afterDisc * igst_pct) / 100;
-  const groupTotal = afterDisc + groupCgstAmt + groupSgstAmt + groupIgstAmt;
+  const groupVatAmt = (afterDisc * vat_pct) / 100;
+  const groupTotal = afterDisc + groupCgstAmt + groupSgstAmt + groupIgstAmt + groupVatAmt;
+
+  const ratesOf = (item: any) => ({
+    cgst_pct: item.cgst_pct ?? cgst_pct,
+    sgst_pct: item.sgst_pct ?? sgst_pct,
+    igst_pct: item.igst_pct ?? igst_pct,
+    vat_pct: item.vat_pct ?? vat_pct,
+  });
 
   const dispatchRecalc = (idx: number, d: any) => {
     [
@@ -162,6 +192,7 @@ const GroupedProductEntry: React.FC<GroupedProductEntryProps> = ({
       ["cgst_amt", d.cgst_amt],
       ["sgst_amt", d.sgst_amt],
       ["igst_amt", d.igst_amt],
+      ["vat_amt", d.vat_amt],
       ["total", d.total],
     ].forEach(([field, value]) =>
       updateQuotationItem({ index: idx, field: field as string, value }),
@@ -176,9 +207,7 @@ const GroupedProductEntry: React.FC<GroupedProductEntryProps> = ({
         idx,
         recalcItem(
           { ...item, [field]: val },
-          field === "cgst_pct" ? val : item.cgst_pct,
-          field === "sgst_pct" ? val : item.sgst_pct,
-          field === "igst_pct" ? val : item.igst_pct,
+          ratesOf({ ...item, [field]: val }),
           discountPct,
           discountEnabled,
         ),
@@ -199,9 +228,7 @@ const GroupedProductEntry: React.FC<GroupedProductEntryProps> = ({
         idx,
         recalcItem(
           { ...item, [field]: finalVal },
-          item.cgst_pct ?? cgst_pct,
-          item.sgst_pct ?? sgst_pct,
-          item.igst_pct ?? igst_pct,
+          ratesOf(item),
           discountPct,
           discountEnabled,
         ),
@@ -227,9 +254,11 @@ const GroupedProductEntry: React.FC<GroupedProductEntryProps> = ({
       cgst_pct,
       sgst_pct,
       igst_pct,
+      vat_pct,
       cgst_amt: 0,
       sgst_amt: 0,
       igst_amt: 0,
+      vat_amt: 0,
       total: 0,
       geometricprocessing: "",
       spectralbands: "",
@@ -246,12 +275,12 @@ const GroupedProductEntry: React.FC<GroupedProductEntryProps> = ({
               ({groupIndices.length} item{groupIndices.length !== 1 ? "s" : ""})
             </span>
           </span>
-          {cloudVal && (
+          {cloudDisplay && (
             <span className="inline-flex items-center gap-1 rounded-full border border-white/25 bg-white/15 px-2.5 py-0.5 text-[11px] font-semibold text-white">
               ☁ Cloud {cloudDisplay}
             </span>
           )}
-          {angleVal && (
+          {angleDisplay && (
             <span className="inline-flex items-center gap-1 rounded-full border border-white/25 bg-white/15 px-2.5 py-0.5 text-[11px] font-semibold text-white">
               ⊿ Angle {angleDisplay}
             </span>
@@ -284,7 +313,7 @@ const GroupedProductEntry: React.FC<GroupedProductEntryProps> = ({
                     type="radio"
                     name={`task_type_group_${groupNumber}`}
                     value={t.value}
-                    checked={(rep.task_type || "archival") === t.value}
+                    checked={(rep.task_type || "archival").toLowerCase() === t.value}
                     onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                       handleSharedField("task_type", e.target.value)
                     }
@@ -302,7 +331,7 @@ const GroupedProductEntry: React.FC<GroupedProductEntryProps> = ({
             </label>
             <span className="flex items-center gap-1 py-0.5 text-[13px] font-semibold text-gray-800">
               <span className="text-blue-600">☁</span>
-              {cloudDisplay}
+              {cloudDisplay || "—"}
             </span>
           </div>
 
@@ -312,23 +341,19 @@ const GroupedProductEntry: React.FC<GroupedProductEntryProps> = ({
             </label>
             <span className="flex items-center gap-1 py-0.5 text-[13px] font-semibold text-gray-800">
               <span className="text-purple-600">⊿</span>
-              {angleDisplay}
+              {angleDisplay || "—"}
             </span>
           </div>
 
           <div className="flex flex-col gap-0.5">
             <label className="text-[11px] leading-none font-bold tracking-widest text-[#2c6671] uppercase">
-              {rep.task_type === "tasking" ? "Tasking Date" : "Acq. Date"}
+              {isTasking ? "Tasking Date" : "Acq. Date"}
             </label>
-            {rep.task_type === "tasking" ? (
-              <input
-                type="date"
+            {isTasking && !hasDatePerRow ? (
+              <TaskingDateInput
                 className={cls}
                 value={rep.date || ""}
-                min={new Date().toISOString().split("T")[0]}
-                onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                  handleSharedField("date", e.target.value)
-                }
+                onChange={(date) => handleItemField(groupIndices[0], "date", date)}
               />
             ) : (
               <span className="py-0.5 text-[13px] font-semibold text-gray-800">
@@ -381,13 +406,10 @@ const GroupedProductEntry: React.FC<GroupedProductEntryProps> = ({
                     <span className="bg-primary-600 flex h-4 w-4 flex-shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-white">
                       {rowNum + 1}
                     </span>
-                    <input
+                    <ProductNameInput
                       className={cls}
                       value={item.item || ""}
-                      placeholder="Product name / description"
-                      onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                        handleItemField(idx, "item", e.target.value)
-                      }
+                      onChange={(name) => handleItemField(idx, "item", name)}
                     />
                   </div>
 
@@ -426,15 +448,10 @@ const GroupedProductEntry: React.FC<GroupedProductEntryProps> = ({
                     <label className="text-primary-400 mb-0.5 block text-[11px] font-bold tracking-widest uppercase sm:hidden">
                       Price / Sqkm (₹)
                     </label>
-                    <input
-                      type="number"
-                      min="0"
+                    <PriceInput
                       className={cls}
-                      value={item.price || 0}
-                      placeholder="0.00"
-                      onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                        handleItemField(idx, "price", e.target.value)
-                      }
+                      value={item.price}
+                      onChange={(price) => handleItemField(idx, "price", price)}
                     />
                   </div>
 
@@ -455,7 +472,7 @@ const GroupedProductEntry: React.FC<GroupedProductEntryProps> = ({
                   <div className="col-span-1 flex justify-end sm:col-span-1">
                     <button
                       type="button"
-                      onClick={() => removeQuotationItem(idx)}
+                      onClick={() => removeRow(idx)}
                       className="bg-light-100 border-light-200 flex items-center justify-center rounded border p-1.5 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-500"
                       title="Remove item"
                     >
@@ -466,6 +483,19 @@ const GroupedProductEntry: React.FC<GroupedProductEntryProps> = ({
 
                 {(hasGeo || spectralOpts) && (
                   <div className="flex flex-wrap items-center gap-1.5 px-2.5 pb-2">
+                    {hasDatePerRow && (
+                      <div className="flex items-center gap-1.5 rounded border border-amber-200 bg-amber-50/80 px-2 py-1">
+                        <label className="text-[11px] font-bold tracking-widest whitespace-nowrap text-amber-700 uppercase">
+                          Date
+                        </label>
+                        <TaskingDateInput
+                          className="border-light-300 w-32 rounded border bg-white px-1.5 py-0.5 text-[13px] font-medium text-gray-800 focus:ring-1 focus:ring-amber-400 focus:outline-none"
+                          value={item.date || ""}
+                          onChange={(date) => handleItemField(idx, "date", date)}
+                        />
+                      </div>
+                    )}
+
                     {hasGeo && (
                       <div className="flex items-center gap-1.5 rounded border border-blue-200 bg-blue-50/80 px-2 py-1">
                         <label className="text-[11px] font-bold tracking-widest whitespace-nowrap text-blue-700 uppercase">
@@ -516,11 +546,14 @@ const GroupedProductEntry: React.FC<GroupedProductEntryProps> = ({
 
                     <div className="bg-light-200 mx-0.5 h-5 w-px" />
 
-                    {[
-                      { key: "cgst_pct", label: "CGST", val: cgst_pct },
-                      { key: "sgst_pct", label: "SGST", val: sgst_pct },
-                      { key: "igst_pct", label: "IGST", val: igst_pct },
-                    ].map(({ key, label, val }) => (
+                    {(isVat
+                      ? [{ key: "vat_pct", label: "VAT", val: vat_pct }]
+                      : [
+                          { key: "cgst_pct", label: "CGST", val: cgst_pct },
+                          { key: "sgst_pct", label: "SGST", val: sgst_pct },
+                          { key: "igst_pct", label: "IGST", val: igst_pct },
+                        ]
+                    ).map(({ key, label, val }) => (
                       <div
                         key={key}
                         className="border-teal-200 bg-teal-50/70 flex items-center gap-1 rounded border px-2 py-1"
@@ -591,13 +624,11 @@ const GroupedProductEntry: React.FC<GroupedProductEntryProps> = ({
                       techSpecs.map((row: string, i: number) => (
                         <div key={i} className="grid grid-cols-[1fr_24px] items-center gap-2">
                           <div className="flex items-center gap-2">
-                            <input
+                            <SpecInput
                               className={cls}
                               value={row}
-                              onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                                updatetechRow(idx, i, e.target.value)
-                              }
-                              placeholder="e.g. Resolution: 0.5m"
+                              onChange={(value) => updatetechRow(idx, i, value)}
+                              onFinish={() => finishtechRow(idx, i)}
                             />
                             <StandardSwathCheckbox
                               itemName={item.item}
@@ -650,6 +681,12 @@ const GroupedProductEntry: React.FC<GroupedProductEntryProps> = ({
               <span className="text-xs text-gray-600">
                 IGST ({igst_pct}%):{" "}
                 <strong className="font-bold text-gray-900 tabular-nums">₹ {fmt(groupIgstAmt)}</strong>
+              </span>
+            )}
+            {vat_pct > 0 && (
+              <span className="text-xs text-gray-600">
+                VAT ({vat_pct}%):{" "}
+                <strong className="font-bold text-gray-900 tabular-nums">₹ {fmt(groupVatAmt)}</strong>
               </span>
             )}
             <span className="ml-auto text-sm font-black text-[#2c6671] tabular-nums">

@@ -31,6 +31,7 @@ const initialValues = {
   cgst_pct: 9,
   sgst_pct: 9,
   igst_pct: 0,
+  vat_pct: 0,
 
   sub_total: 0,
   cgst: 0,

@@ -13,6 +13,33 @@ export function downloadBlob(blob: Blob, filename: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/**
+ * A link to a file that is only in this browser. The browser runs such an HTML file as a part of
+ * this app, where it can read the login. So only pictures keep their type, and a link to any other
+ * file saves it.
+ */
+export function linkToFile(file: File): string {
+  const isPicture = /^image\/(png|jpeg|gif|webp|bmp)$/.test(file.type);
+  return URL.createObjectURL(
+    isPicture ? file : new Blob([file], { type: "application/octet-stream" }),
+  );
+}
+
+/** Shows an HTML file in a new tab, closed off from this app: anybody can have made the file. */
+export async function openHTMLFile(file: File) {
+  const tab = window.open("", "_blank");
+  if (!tab) return downloadBlob(file, file.name); // pop-ups are blocked
+  tab.opener = null;
+  tab.document.title = file.name;
+
+  const frame = tab.document.createElement("iframe");
+  // No "allow-same-origin": the file cannot read anything of this app
+  frame.setAttribute("sandbox", "allow-scripts allow-popups allow-popups-to-escape-sandbox");
+  frame.style.cssText = "position:fixed;inset:0;width:100%;height:100%;border:0";
+  frame.srcdoc = await file.text();
+  tab.document.body.append(frame);
+}
+
 export function downloadFile(content: string, filename: string, contentType: string) {
   const blob = new Blob([content], { type: contentType });
   downloadBlob(blob, filename);

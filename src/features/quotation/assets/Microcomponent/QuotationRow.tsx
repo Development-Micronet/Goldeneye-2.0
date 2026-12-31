@@ -97,6 +97,7 @@ const QuotationRow: React.FC<QuotationRowProps> = ({
           cgst_pct: item.cgst_pct ?? res.cgst_pct,
           sgst_pct: item.sgst_pct ?? res.sgst_pct,
           igst_pct: item.igst_pct ?? res.igst_pct,
+          vat_pct: item.vat_pct ?? res.vat_pct ?? res.vat,
           geometricprocessing: item.geometricprocessing ?? "",
           spectralbands: item.spectralbands ?? "",
           techSpecs: item.techSpecs ?? [],

@@ -32,6 +32,23 @@ interface ProductStore {
   resetProductStore: () => void;
 }
 
+/**
+ * False when no provider, or no product of the provider, is selected: there is nothing to search.
+ * True while the list of providers is not loaded, because it is not known yet.
+ */
+export const isProviderSelected = ({
+  providers,
+  selectedProvider,
+  selectedSensors,
+}: Pick<ProductStore, "providers" | "selectedProvider" | "selectedSensors">) => {
+  if (!providers.length) return true;
+  const provider = providers.find(
+    ({ name }) => name.toLowerCase() === selectedProvider?.toLowerCase(),
+  );
+  if (!provider) return false;
+  return !provider.sensors?.length || provider.sensors.some(({ id }) => selectedSensors.includes(id));
+};
+
 export const useProductStore = create<ProductStore>()(
   persist(
     (set, get) => ({
